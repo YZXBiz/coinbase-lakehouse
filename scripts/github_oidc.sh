@@ -46,16 +46,28 @@ rm -f "$SECRETS_CONDITION"
 # Project IAM admin, but able to grant only the workload roles infra/iam.tf uses: the project is shared, so the
 # deployer must not be able to grant itself (or anyone) owner. Keep this list in step with infra/iam.tf and
 # infra/trading.tf.
-GRANTABLE="'roles/managedkafka.client', 'roles/logging.logWriter', 'roles/monitoring.metricWriter',
-  'roles/dataproc.worker', 'roles/biglake.editor', 'roles/serviceusage.serviceUsageConsumer',
-  'roles/bigquery.dataEditor', 'roles/bigquery.jobUser', 'roles/composer.worker', 'roles/dataproc.editor',
-  'roles/cloudsql.client', 'roles/cloudsql.instanceUser'"
+GRANTABLE=(
+  roles/managedkafka.client roles/logging.logWriter roles/monitoring.metricWriter roles/dataproc.worker
+  roles/biglake.editor roles/serviceusage.serviceUsageConsumer roles/bigquery.dataEditor roles/bigquery.jobUser
+  roles/composer.worker roles/dataproc.editor roles/cloudsql.client roles/cloudsql.instanceUser
+)
+# IAM conditions allow at most 10 elements per hasOnly(), so the list is split into OR'd chunks. Terraform grants
+# one role per policy change, so each change matches one chunk.
+clauses=()
+for ((i = 0; i < ${#GRANTABLE[@]}; i += 10)); do
+  chunk=$(printf "'%s', " "${GRANTABLE[@]:i:10}")
+  clauses+=("api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([${chunk%, }])")
+done
+EXPRESSION=$(printf '%s || ' "${clauses[@]}")
 CONDITION=$(mktemp)
 trap 'rm -f "$CONDITION"' EXIT
 cat >"$CONDITION" <<YAML
 title: lakehouse-workload-roles-only
-expression: "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([$(echo $GRANTABLE)])"
+expression: "${EXPRESSION% || }"
 YAML
+# Replace, not add: a changed list would otherwise leave the old conditional binding granting the old roles.
+gcloud projects remove-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
+  --role=roles/resourcemanager.projectIamAdmin --all --quiet >/dev/null 2>&1 || true
 gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
   --role=roles/resourcemanager.projectIamAdmin --condition-from-file="$CONDITION" --quiet >/dev/null
 
