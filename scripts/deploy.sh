@@ -8,7 +8,11 @@ tf() { terraform -chdir=infra output -raw "$1"; }
 OPS=$(terraform -chdir=infra output -json runtime_config | python3 -c "import sys, json; print(json.load(sys.stdin)['ops_bucket'])")
 DAGS=$(tf composer_dag_prefix)
 RELEASE="$(git rev-parse --short HEAD 2>/dev/null || echo nogit)-$(date -u +%Y%m%d%H%M%S)"
-if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then RELEASE="$RELEASE-dirty"; fi
+DIRTY=$(git status --porcelain 2>/dev/null)
+if [[ -n "$DIRTY" ]]; then
+  RELEASE="$RELEASE-dirty"
+  printf 'release is dirty; uncommitted files:\n%s\n' "$DIRTY" >&2
+fi
 
 rm -rf dist && mkdir -p dist
 zip -qr dist/lakehouse.zip lakehouse -x '*__pycache__*'
