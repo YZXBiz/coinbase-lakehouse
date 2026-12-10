@@ -44,6 +44,9 @@ check run "$(gcloud run services list --region=$REGION --format='value(metadata.
 check batches "$(gcloud dataproc batches list --region=$REGION --filter='labels.app=coinbase-lakehouse AND state=RUNNING' --format='value(name.basename())' 2>/dev/null)"
 check buckets "$(gcloud storage buckets list --format='value(name)' 2>/dev/null | grep -E -- '-lake-(warehouse|ops)$|^us-central1-lake-airflow')"
 check vpc "$(gcloud compute networks list --format='value(name)' 2>/dev/null | grep '^lake-')"
+check sql "$(gcloud sql instances list --format='value(name)' 2>/dev/null | grep '^lake-')"
+check connect "$(gcloud managed-kafka connect-clusters list --location=$REGION --format='value(name.basename())' 2>/dev/null | grep '^lake-')"
+check worker-pools "$(gcloud run worker-pools list --region=$REGION --format='value(metadata.name)' 2>/dev/null | grep '^lake-')"
 echo "(the Terraform state bucket $PROJECT-lake-tfstate is kept on purpose: it holds no resources and costs nothing)"
 
 if [[ "$destroyed" != true || -n "$left" ]]; then

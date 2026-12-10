@@ -1,6 +1,12 @@
 # Own VPC so nothing here touches the network of other stacks in the project.
+# Suffixed per stack: deleting a VPC that Cloud Run egressed through can take hours on Google's side (an observed
+# delete ran past an hour with nothing attached), and a replay must not wait for the previous teardown.
+resource "random_id" "network" {
+  byte_length = 2
+}
+
 resource "google_compute_network" "main" {
-  name                    = "${var.prefix}-vpc"
+  name                    = "${var.prefix}-vpc-${random_id.network.hex}"
   auto_create_subnetworks = false
   depends_on              = [google_project_service.apis]
 }
