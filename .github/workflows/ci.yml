@@ -13,11 +13,11 @@ jobs:
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2 # immutable releases: no floating major tag
         with:
           enable-cache: true
-      - uses: actions/setup-java@v5 # local Spark + Iceberg tests need a JVM
+      - uses: actions/setup-java@v6 # local Spark + Iceberg tests need a JVM
         with:
           distribution: temurin
           java-version: "21"
@@ -32,13 +32,13 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
       - run: make tf-check
 
   ingester-image:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: image builds
         run: docker build -f ingest/Dockerfile -t ingester:ci .

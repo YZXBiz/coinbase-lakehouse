@@ -1,3 +1,4 @@
+# Deployed by GitHub Actions (deploy.yml) or `make up`; both share the state in gs://<project>-lake-tfstate.
 locals {
   labels = {
     app        = "coinbase-lakehouse"
