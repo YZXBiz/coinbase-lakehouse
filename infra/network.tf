@@ -12,7 +12,7 @@ resource "google_compute_network" "main" {
 }
 
 resource "google_compute_subnetwork" "main" {
-  name          = "${var.prefix}-subnet"
+  name          = "${var.prefix}-subnet-${random_id.network.hex}"
   network       = google_compute_network.main.id
   region        = var.region
   ip_cidr_range = "10.20.0.0/20"

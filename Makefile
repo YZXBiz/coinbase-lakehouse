@@ -8,7 +8,7 @@ TFVARS  := -var project_id=$(PROJECT) -var cdc_enabled=$(CDC)
 IMAGE_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/ingester
 TRADING_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/trading
 
-.PHONY: help catalog ci lint typecheck test test-e2e test-fast cdc-up cdc-down flink-up trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
+.PHONY: help catalog ci lint typecheck test test-e2e test-fast cdc-up cdc-down flink-up ingest-local trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
 
 help:          ## list targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -47,6 +47,10 @@ flink-up:      ## local real-time path: the CDC stack plus Flink, with the slipp
 
 cdc-down:      ## stop the local stack (CDC and Flink) and delete its data
 	docker compose --profile flink down -v
+
+ingest-local:  ## run the ingester against the local Kafka: live Coinbase trades for the products the simulator trades
+	KAFKA_BOOTSTRAP=localhost:29092 KAFKA_AUTH=none TOPIC_RAW=coinbase.trades.raw TOPIC_DLQ=coinbase.trades.dlq \
+	  PRODUCTS=BTC-USD,ETH-USD PORT=18080 uv run python -m ingest.app
 
 trading:       ## run the paper-trading service against the local database
 	DATABASE_URL=postgresql://trading:local-dev-only@localhost:15432/trading uv run python -m trading.simulator

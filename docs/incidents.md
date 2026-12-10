@@ -43,6 +43,12 @@ Found in live runs, not by tests:
   `terraform force-unlock <generation of default.tflock>`, since the GCS backend's lock id is the object
   generation, not the id inside the file. Then `terraform import` the orphan and apply again. Nothing was
   created twice.
+- **Postgres refused to drop the database users at teardown:** a role that owns tables or holds grants cannot be
+  dropped, so `terraform destroy` failed on all three Cloud SQL users. Deleting the instance removes them anyway,
+  so they now use `deletion_policy = "ABANDON"`.
+- **Kafka Connect left a network attachment in the subnet** after its cluster was deleted, which blocked the subnet
+  indefinitely. `make down` now deletes attachments on this stack's subnet once no Connect cluster remains. The
+  subnet also got the per-stack suffix the VPC already had.
 - **Teardown is not one command's worth of guarantees:** the catalog refuses deletion while Spark-created
   tables exist (`scripts/drop_catalog.py` empties it), and Cloud Run's VPC egress holds a subnet IP for a while
   after the service is gone, so `make down` retries and exits non-zero if anything survives.

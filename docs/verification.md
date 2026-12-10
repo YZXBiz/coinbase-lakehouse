@@ -6,7 +6,8 @@ to GCP and run on live Coinbase data, last on 2026-12-10. CI runs the first two 
 
 | Capability | Tests | End to end | Cloud |
 |---|---|---|---|
-| Ingester: parse, DLQ, acknowledged-only counts | ✓ | | ✓ |
+| Ingester: parse, acknowledged-only counts | ✓ | | ✓ |
+| Ingester: DLQ, silver quarantine | ✓ | | no invalid message occurred |
 | Ingester: websocket reconnect | | | ✓ (gaps it left were caught and refetched) |
 | Kafka → bronze stream, restart from checkpoint | | ✓ | ✓ |
 | Silver/gold incremental, idempotent replays | ✓ | | ✓ |
@@ -16,17 +17,20 @@ to GCP and run on live Coinbase data, last on 2026-12-10. CI runs the first two 
 | Reprocessing a date range | ✓ | | |
 | CDC: snapshot, updates, deletes, transactions, full replay | ✓ | ✓ | ✓ (Managed Kafka Connect, IAM auth) |
 | Source reconciliation over JDBC | ✓ | ✓ (read-only role) | ✓ (IAM login, 1,008 fills) |
-| Erasure: purge, overdue check, snapshot expiry | ✓ | | ✓ (17 accounts, 55 events) |
-| PII: keyed tokens, leak guard, classification | ✓ | | ✓ |
+| Erasure: purge, overdue check | ✓ | | ✓ (17 accounts, 55 events) |
+| Erasure: physical removal by snapshot expiry | ✓ | | |
+| PII: keyed tokens, classification | ✓ | | ✓ |
+| PII leak guard blocks a publish | ✓ | | passing path only |
 | Contracts: ODCS validity, drift, breaking-change gate | ✓ | | n/a (CI) |
 | Lineage to `ops.lineage_events` and Dataplex | ✓ | | ✓ (`fills_execution` → 3 inputs) |
 | Flink real-time slippage, savepoint restart | | ✓ | |
 | Alerts | | | defined, never seen firing |
 | Teardown leaves nothing billable | | | ✓ (`make down` lists leftovers) |
 
-Every end-to-end test has been checked against a mutation it must catch: removing the Flink source's idle timeout
-leaves every bar empty; resuming without the savepoint re-emits every row; Postgres's default replica identity
-leaves a deleted fill in the output; `availableNow` in place of `once` fails after snapshot expiry.
+Tests that were checked against a mutation they must catch: the Flink e2e test (no source idle timeout leaves every
+bar empty; resuming without the savepoint re-emits every row; Postgres's default replica identity leaves a deleted
+fill in the output), the expiry test (`availableNow` in place of `once` fails), and the erasure test (keeping 20
+snapshots of personal data instead of 1 fails `erasure_overdue`).
 
 ## Known limits
 

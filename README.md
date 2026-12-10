@@ -67,8 +67,9 @@ Docker (for the end-to-end tests and the local streaming stack).
 make ci          # lint, types, terraform validate, every test (local Spark + Iceberg, no cloud)
 make test-e2e    # in Docker: CDC through Spark to silver (replay, reconciliation); Flink incl. a savepoint restart
 
-make flink-up    # local Postgres + Debezium + Kafka + Flink, slippage job running (Flink UI on localhost:8081)
-make trading     # run the paper-trading simulator against it
+make flink-up       # local Postgres + Debezium + Kafka + Flink, slippage job running (Flink UI on localhost:8081)
+make ingest-local   # live Coinbase trades into the local Kafka (second terminal)
+make trading        # paper trades against the local database (third terminal)
 make cdc-down    # stop it and delete its data
 
 make up          # GCP: state, infra (~25 min), ingester image and service, code and DAGs
