@@ -1,7 +1,7 @@
 """The incremental pipeline in one Spark batch: both data products, each audited and published on its own.
 
   market:  bronze trades -> silver trades -> gold bars (audit) -> DQ -> publish bars
-  trading: bronze CDC -> silver trading tables -> gold fills_execution (audit, joins the audited bars)
+  trading: bronze CDC -> silver trading tables -> erasure -> gold fills_execution (audit, joins the audited bars)
            -> DQ incl. reconciliation against the trading database -> publish fills
 
 Each serverless batch pays ~1-2 minutes of startup and a one-minute billing minimum, so running every stage in
@@ -13,7 +13,7 @@ import argparse
 import os
 import sys
 
-from lakehouse import cdc, cli, dq, gold, silver, trading_dq, trading_gold
+from lakehouse import cdc, cli, dq, erasure, gold, silver, trading_dq, trading_gold
 from lakehouse.dq import Window
 from lakehouse.log import log
 from lakehouse.secrets import access_secret, pii_key
@@ -34,6 +34,7 @@ def main() -> None:
 
     silver.run(spark, tables, args.checkpoint_root)
     cdc.run(spark, tables, args.checkpoint_root, pii_key())
+    erasure.run(spark, tables)  # after the CDC apply, so its reader has consumed what is deleted
     gold.run(spark, tables, args.checkpoint_root)
     market_ok = dq.run(spark, tables, e.window_hours, e.max_lag_minutes)
     log("stage_done", {"stage": "market", "published": market_ok})

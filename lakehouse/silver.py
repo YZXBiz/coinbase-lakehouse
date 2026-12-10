@@ -1,9 +1,9 @@
 """bronze -> silver, incrementally.
 
-Incremental processing uses an Iceberg streaming read with `availableNow`: it processes exactly the bronze
-snapshots appended since the last run (tracked in the checkpoint), then stops, so it is scheduled like a
-batch job. Each micro-batch is merged insert-only on (product_id, trade_id), which makes reprocessing a
-batch harmless: at-least-once input plus an idempotent sink gives exactly-once results.
+Incremental processing (lakehouse/incremental.py) processes exactly the bronze snapshots appended since the
+last run, tracked in the checkpoint, then stops, so it is scheduled like a batch job. Each micro-batch is
+merged insert-only on (product_id, trade_id), which makes reprocessing a batch harmless: at-least-once input
+plus an idempotent sink gives exactly-once results.
 """
 
 from datetime import timedelta
@@ -12,6 +12,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from lakehouse import cli
+from lakehouse.incremental import catch_up
 from lakehouse.log import log
 from lakehouse.tables import Tables, has_snapshot
 from lakehouse.transforms import first_copy_per_trade, parse_trades
@@ -48,7 +49,7 @@ def merge_batch(tables: Tables, batch: DataFrame, batch_id: int) -> None:
 
 def run(spark: SparkSession, tables: Tables, checkpoint_root: str) -> None:
     if not has_snapshot(spark, tables.bronze):
-        # Cold start: an Iceberg availableNow read of a table with no snapshot fails, and there is nothing to do.
+        # Cold start: an incremental Iceberg read of a table with no snapshot fails, and there is nothing to do.
         log("silver_skipped", {"reason": "bronze has no data yet"})
         return
     source = (
@@ -59,9 +60,9 @@ def run(spark: SparkSession, tables: Tables, checkpoint_root: str) -> None:
         .load(tables.bronze)
     )
     query = (
-        source.writeStream.foreachBatch(lambda df, i: merge_batch(tables, df, i))
+        catch_up(source.writeStream)
+        .foreachBatch(lambda df, i: merge_batch(tables, df, i))
         .option("checkpointLocation", f"{checkpoint_root}/silver_trades")
-        .trigger(availableNow=True)
         .start()
     )
     query.awaitTermination()

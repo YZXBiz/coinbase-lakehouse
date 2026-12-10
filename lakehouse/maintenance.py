@@ -4,7 +4,9 @@
 - manifest rewrite: keeps query planning fast as commits pile up
 - snapshot expiry: drops time-travel history older than the retention window (and its files)
 - orphan removal: deletes files no snapshot references (failed writes, aborted commits)
-- retention: bronze keeps 30 days of raw payloads
+- retention: bronze keeps 30 days of raw payloads (trades and CDC events)
+- erasure: expiry is what physically removes erased personal data (see lakehouse/erasure.py), so it must run
+  at least daily, and the snapshot window bounds how long an erasure takes to complete
 """
 
 import argparse
@@ -12,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 
 from pyspark.sql import SparkSession
 
-from lakehouse import cli
+from lakehouse import cdc, cli
 from lakehouse.log import log
 from lakehouse.tables import Tables
 
@@ -24,11 +26,13 @@ def maintain(spark: SparkSession, t: Tables, snapshot_days: int, bronze_days: in
     orphan_cutoff = now - timedelta(days=max(snapshot_days, 3))
     proc = f"{t.catalog}.system"
 
-    spark.sql(f"DELETE FROM {t.bronze} WHERE ingested_at < TIMESTAMP '{now - timedelta(days=bronze_days)}'")
+    for raw in (t.bronze, t.bronze_cdc):
+        spark.sql(f"DELETE FROM {raw} WHERE ingested_at < TIMESTAMP '{now - timedelta(days=bronze_days)}'")
+    cdc_silver = tuple(cdc.target_name(t, spec) for spec in cdc.TABLES)
 
-    # Gold is excluded from compaction and manifest rewrites: those commit to main, and main must stay an
-    # ancestor of the audit branch or write-audit-publish can no longer fast-forward it.
-    for table in (t.bronze, t.silver, t.quarantine, t.dim_products, t.dq_results):
+    # Gold tables are excluded from compaction and manifest rewrites: those commit to main, and main must stay
+    # an ancestor of the audit branch or write-audit-publish can no longer fast-forward it.
+    for table in (t.bronze, t.bronze_cdc, t.silver, *cdc_silver, t.quarantine, t.dim_products, t.dq_results):
         name = t.short(table)
         compacted = spark.sql(f"""
             CALL {proc}.rewrite_data_files(table => '{name}', options => map(
@@ -37,7 +41,8 @@ def maintain(spark: SparkSession, t: Tables, snapshot_days: int, bronze_days: in
         spark.sql(f"CALL {proc}.rewrite_manifests('{name}')")
         log("compacted", {"table": name, "result": compacted.asDict() if compacted is not None else None})
 
-    for table in (t.bronze, t.silver, t.quarantine, t.gold, t.dim_products, t.dq_results):
+    for table in (t.bronze, t.bronze_cdc, t.silver, *cdc_silver, t.quarantine, t.gold, t.fills_execution,
+                  t.dim_products, t.dq_results, t.erasure_log):  # fmt: skip
         name = t.short(table)
         expired = spark.sql(
             f"CALL {proc}.expire_snapshots("

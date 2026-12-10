@@ -26,6 +26,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import LongType, MapType, StringType, StructField, StructType
 
 from lakehouse import cli
+from lakehouse.incremental import catch_up
 from lakehouse.log import log
 from lakehouse.tables import COMMON_PROPERTIES, Tables, has_snapshot
 
@@ -267,9 +268,9 @@ def run(spark: SparkSession, t: Tables, checkpoint_root: str, pii_key: str) -> N
         .load(t.bronze_cdc)
     )
     query = (
-        source.writeStream.foreachBatch(lambda df, i: apply_batch(t, df, i, pii_key))
+        catch_up(source.writeStream)
+        .foreachBatch(lambda df, i: apply_batch(t, df, i, pii_key))
         .option("checkpointLocation", f"{checkpoint_root}/silver_cdc")
-        .trigger(availableNow=True)
         .start()
     )
     query.awaitTermination()

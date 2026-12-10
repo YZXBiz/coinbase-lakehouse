@@ -7,6 +7,8 @@ Checks, on settled data only (changes still in flight through CDC are not failur
   transaction across topics)
 - gold completeness: every settled fill is in fills_execution (ERROR)
 - slippage sanity: no fill more than 5% from its minute's VWAP (ERROR), fills without a bar (WARN)
+- erasure overdue: an erased account's data is still in a retained snapshot after its deadline (ERROR: a
+  compliance breach; maintenance has not expired old snapshots)
 - CDC freshness: the newest change applied is recent (WARN: the simulator trades constantly, so silence means
   Debezium, Kafka or the stream stopped)
 """
@@ -126,6 +128,22 @@ def cdc_freshness(spark: SparkSession, t: Tables, max_lag_minutes: float) -> Che
                        {"latest_source_change": latest})  # fmt: skip
 
 
+def erasure_overdue(spark: SparkSession, t: Tables) -> CheckResult:
+    """Overdue = deadline passed while a snapshot from before the erasure is still retained, in either table."""
+    oldest = {
+        table: _one(spark, f"SELECT min(committed_at) AS ts FROM {table}.snapshots")["ts"]
+        for table in (t.bronze_cdc, cdc.target_name(t, cdc.ACCOUNTS))
+    }
+    rows = spark.sql(f"SELECT account_id, erased_at FROM {t.erasure_log} WHERE physical_deadline < current_timestamp()")
+    overdue = [
+        r["account_id"] for r in rows.collect() if any(ts is not None and ts < r["erased_at"] for ts in oldest.values())
+    ]
+    return CheckResult(
+        "erasure_overdue", t.erasure_log, Severity.ERROR, not overdue, len(overdue), 0,
+        {"accounts": overdue[:20], "remedy": "run lakehouse_maintenance (snapshot expiry + orphan removal)"},
+    )  # fmt: skip
+
+
 def run_checks(
     spark: SparkSession, t: Tables, w: Window, source: Mapping[str, DataFrame] | None, max_lag_minutes: float
 ) -> list[CheckResult]:
@@ -135,6 +153,7 @@ def run_checks(
         lambda: [fills_execution_complete(spark, t, w)],
         lambda: slippage(spark, t, w),
         lambda: [cdc_freshness(spark, t, max_lag_minutes)],
+        lambda: [erasure_overdue(spark, t)],
     ]
     if source is not None:
         checks += [lambda s=s: reconcile(spark, t, s, source[s.source_table], w) for s in cdc.TABLES]

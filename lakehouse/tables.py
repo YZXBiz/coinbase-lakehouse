@@ -45,6 +45,10 @@ class Tables:
         return f"{self.catalog}.gold.fills_execution"
 
     @property
+    def erasure_log(self) -> str:
+        return f"{self.catalog}.ops.erasure_log"
+
+    @property
     def dq_results(self) -> str:
         return f"{self.catalog}.ops.dq_results"
 
@@ -181,11 +185,13 @@ def ensure_tables(spark: SparkSession, t: Tables) -> None:
         TBLPROPERTIES ({COMMON_PROPERTIES})
     """)
 
-    from lakehouse.cdc import ensure_cdc_tables  # both build on this module's Tables
+    from lakehouse.cdc import ensure_cdc_tables  # these build on this module's Tables
+    from lakehouse.erasure import ensure_erasure_log
     from lakehouse.trading_gold import ensure_fills_execution
 
     ensure_cdc_tables(spark, t)
     ensure_fills_execution(spark, t)
+    ensure_erasure_log(spark, t)
 
 
 # Schema changes to tables that already exist, checked on every start and applied only where still needed.

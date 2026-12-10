@@ -13,6 +13,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from lakehouse import cli
+from lakehouse.incremental import catch_up
 from lakehouse.log import log
 from lakehouse.tables import AUDIT_BRANCH, Tables, has_snapshot
 from lakehouse.transforms import minute_bars
@@ -67,9 +68,9 @@ def run(spark: SparkSession, tables: Tables, checkpoint_root: str) -> None:
         .load(tables.silver)
     )
     query = (
-        source.writeStream.foreachBatch(lambda df, i: merge_batch(tables, df, i))
+        catch_up(source.writeStream)
+        .foreachBatch(lambda df, i: merge_batch(tables, df, i))
         .option("checkpointLocation", f"{checkpoint_root}/gold_ohlcv_1m")
-        .trigger(availableNow=True)
         .start()
     )
     query.awaitTermination()

@@ -205,3 +205,21 @@ def test_job_startup_ddl_commits_nothing_when_tables_exist(lake: Lake):
     ensure_tables(spark, t)
     migrate(spark, t)
     assert metadata_versions() == before
+
+
+def test_incremental_reads_survive_expiry_of_the_snapshot_they_started_on(lake: Lake):
+    """Regression: Iceberg's availableNow planned from the stream's first offset, so expiring that snapshot (as
+    daily maintenance does after 3 days) broke every incremental job. See lakehouse/incremental.py."""
+    spark, t, checkpoints = lake
+    land(spark, t, [trade(1, "100")])
+    silver.run(spark, t, checkpoints)
+    land(spark, t, [trade(2, "101")], offset=10)
+    silver.run(spark, t, checkpoints)  # caught up: the reader's position is the newest snapshot
+
+    spark.sql(
+        f"CALL lake.system.expire_snapshots(table => '{t.short(t.bronze)}', older_than => now(), retain_last => 1)"
+    )
+    land(spark, t, [trade(3, "102")], offset=20)
+    silver.run(spark, t, checkpoints)
+
+    assert sorted(r["trade_id"] for r in spark.table(t.silver).collect()) == [1, 2, 3]
