@@ -1,6 +1,9 @@
+# Builds any of the repo's images; the Dockerfile is a substitution (default: the ingester).
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: ["build", "-f", "ingest/Dockerfile", "-t", "${_IMAGE}", "."]
+    args: ["build", "-f", "${_DOCKERFILE}", "-t", "${_IMAGE}", "."]
+substitutions:
+  _DOCKERFILE: ingest/Dockerfile
 images: ["${_IMAGE}"]
 options:
   logging: CLOUD_LOGGING_ONLY

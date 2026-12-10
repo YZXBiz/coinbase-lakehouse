@@ -22,6 +22,7 @@ from pathlib import Path
 
 import psycopg
 import requests
+from psycopg import sql
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 TICKER_URL = "https://api.exchange.coinbase.com/products/{product}/ticker"
@@ -54,6 +55,8 @@ class Settings:
     database_url: str
     products: tuple[str, ...]
     tick_seconds: float
+    replication_user: str = ""  # the CDC connector's database user; empty locally (it connects as the owner)
+    reader_user: str = ""  # the reconciliation job's database user
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -61,7 +64,13 @@ class Settings:
         if not url:
             raise ValueError("DATABASE_URL is required")
         products = tuple(p for p in env.get("PRODUCTS", "BTC-USD,ETH-USD").split(",") if p)
-        return cls(url, products, float(env.get("TICK_SECONDS", "1")))
+        return cls(
+            url,
+            products,
+            float(env.get("TICK_SECONDS", "1")),
+            env.get("REPLICATION_USER", ""),
+            env.get("READER_USER", ""),
+        )
 
 
 def log(event: str, fields: Mapping[str, object] | None = None, severity: str = "INFO") -> None:
@@ -102,9 +111,16 @@ class Prices:
         return price
 
 
-def apply_schema(conn: psycopg.Connection) -> None:
+def apply_schema(conn: psycopg.Connection, *, replication_user: str = "", reader_user: str = "") -> None:
+    """Tables, the publication, and the grants the readers need: SQL Terraform cannot run (it needs a session
+    as the tables' owner). Idempotent, so it runs on every start."""
     with conn.transaction():
         conn.execute(SCHEMA.read_text())  # ty: ignore[invalid-argument-type]
+        # Debezium streams the WAL (REPLICATION) and snapshots the tables; reconciliation only reads them.
+        if replication_user:
+            conn.execute(sql.SQL("ALTER USER {} WITH REPLICATION").format(sql.Identifier(replication_user)))
+        for user in filter(None, (replication_user, reader_user)):
+            conn.execute(sql.SQL("GRANT SELECT ON accounts, orders, fills TO {}").format(sql.Identifier(user)))
 
 
 def random_account(conn: psycopg.Connection) -> int | None:
@@ -215,7 +231,7 @@ def main() -> None:
     rng = random.Random()  # noqa: S311 (simulated trading, not cryptography)
     prices = Prices(requests.Session())
     with psycopg.connect(settings.database_url, autocommit=True) as conn:
-        apply_schema(conn)
+        apply_schema(conn, replication_user=settings.replication_user, reader_user=settings.reader_user)
         for _ in range(5):  # a few traders before the first order
             with conn.transaction():
                 signup(conn, rng)

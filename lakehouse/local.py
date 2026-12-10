@@ -10,6 +10,7 @@ from pyspark.sql import SparkSession
 # no Spark 4.2 runtime jar yet; bump both when it does.
 ICEBERG_PACKAGE = "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0"
 KAFKA_PACKAGE = "org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4"  # matches the local pyspark
+POSTGRES_PACKAGE = "org.postgresql:postgresql:42.7.15"  # source reconciliation reads the trading database
 
 
 def local_session(warehouse: str, app_name: str = "local", extra_packages: tuple[str, ...] = ()) -> SparkSession:

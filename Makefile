@@ -2,10 +2,13 @@ PROJECT ?= $(shell gcloud config get-value project 2>/dev/null)
 REGION  := us-central1
 STATE   := $(PROJECT)-lake-tfstate
 TF      := terraform -chdir=infra
-TFVARS  := -var project_id=$(PROJECT)
+# CDC=true also creates the trading source (Cloud SQL, Kafka Connect + Debezium, simulator): ~$0.4/h more.
+CDC     ?= false
+TFVARS  := -var project_id=$(PROJECT) -var cdc_enabled=$(CDC)
 IMAGE_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/ingester
+TRADING_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/trading
 
-.PHONY: help ci lint typecheck test test-e2e test-fast cdc-up cdc-down trading tf-check bootstrap plan infra image ingester deploy up verify down logs-ingester logs-spark
+.PHONY: help ci lint typecheck test test-e2e test-fast cdc-up cdc-down trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
 
 help:          ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -41,8 +44,9 @@ trading:       ## run the paper-trading service against the local database
 
 tf-check:      ## terraform fmt + validate (in a throwaway copy, so the real backend setup is never touched)
 	terraform -chdir=infra fmt -check -recursive
-	@tmp=$$(mktemp -d) && cp infra/*.tf infra/.terraform.lock.hcl $$tmp/ && \
-	  terraform -chdir=$$tmp init -backend=false -input=false >/dev/null && terraform -chdir=$$tmp validate
+	@tmp=$$(mktemp -d) && mkdir $$tmp/infra && cp infra/*.tf infra/.terraform.lock.hcl $$tmp/infra/ && \
+	  cp -R connect $$tmp/ && \
+	  terraform -chdir=$$tmp/infra init -backend=false -input=false >/dev/null && terraform -chdir=$$tmp/infra validate
 
 # ---------- deployment ----------
 bootstrap:     ## create the Terraform state bucket (once per project)
@@ -55,7 +59,10 @@ bootstrap:     ## create the Terraform state bucket (once per project)
 # .image). Without either, apply would delete the Cloud Run service. Empty only on a first-ever deploy.
 CURRENT_IMAGE = $(shell cat .image 2>/dev/null || gcloud run services describe lake-ingester --region $(REGION) \
   --project $(PROJECT) --format='value(spec.template.spec.containers[0].image)' 2>/dev/null)
-IMAGE_VAR = $(if $(CURRENT_IMAGE),-var ingester_image=$(CURRENT_IMAGE))
+CURRENT_TRADING_IMAGE = $(shell cat .trading-image 2>/dev/null || gcloud run worker-pools describe lake-trading \
+  --region $(REGION) --project $(PROJECT) --format='value(template.containers[0].image)' 2>/dev/null)
+IMAGE_VAR = $(if $(CURRENT_IMAGE),-var ingester_image=$(CURRENT_IMAGE)) \
+  $(if $(CURRENT_TRADING_IMAGE),-var trading_image=$(CURRENT_TRADING_IMAGE))
 
 plan:          ## terraform plan against the live state (read-only)
 	$(TF) init -input=false -reconfigure -backend-config="bucket=$(STATE)" >/dev/null
@@ -70,7 +77,13 @@ image:         ## build the ingester image with Cloud Build; writes the tag to .
 	echo $(IMAGE_REPO):$(TAG) > .image
 
 ingester:      ## deploy the Cloud Run ingester with the image in .image
-	$(TF) apply -input=false -auto-approve $(TFVARS) -var ingester_image=$$(cat .image)
+	$(TF) apply -input=false -auto-approve $(TFVARS) $(IMAGE_VAR) -var ingester_image=$$(cat .image)
+
+trading-image: ## build the trading simulator image; writes the tag to .trading-image (deployed with CDC=true)
+	$(eval TAG := $(shell git rev-parse --short HEAD 2>/dev/null || echo nogit)-$(shell date -u +%Y%m%d%H%M%S))
+	gcloud builds submit --region=$(REGION) --config ingest/cloudbuild.yaml \
+	  --substitutions=_IMAGE=$(TRADING_REPO):$(TAG),_DOCKERFILE=trading/Dockerfile .
+	echo $(TRADING_REPO):$(TAG) > .trading-image
 
 deploy:        ## upload Spark code + DAGs as a new immutable release
 	./scripts/deploy.sh

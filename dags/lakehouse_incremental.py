@@ -21,9 +21,13 @@ from airflow.sdk import dag, task
 def lakehouse_incremental() -> None:
     @task(execution_timeout=timedelta(minutes=40))
     def run_pipeline() -> str:
-        from common.lakehouse import run_spark
+        from common.lakehouse import load_config, pipeline_properties, run_spark
 
-        return run_spark("pipeline", ["--window-hours", "3", "--max-lag-minutes", "40"], ttl_seconds=40 * 60)
+        cfg = load_config()
+        args = ["--window-hours", "3", "--max-lag-minutes", "40"]
+        if cfg["source_jdbc_url"]:  # empty unless the trading source is deployed (cdc_enabled)
+            args += ["--source-jdbc-url", cfg["source_jdbc_url"]]
+        return run_spark("pipeline", args, ttl_seconds=40 * 60, extra=pipeline_properties(cfg))
 
     run_pipeline()
 

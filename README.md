@@ -1,7 +1,8 @@
 # Coinbase streaming lakehouse on GCP
 
-A streaming data platform for Coinbase market data. Live trades stream from
-Coinbase through Kafka and Spark into Apache Iceberg tables. Airflow orchestrates the pipeline, data quality
+A streaming data platform with two data products. **Market data:** live trades stream from Coinbase through
+Kafka and Spark into Apache Iceberg tables. **Trading:** a paper-trading database is captured with CDC
+(Debezium) into the same lake, joined with the market data, and audited against its source. Airflow orchestrates the pipeline, data quality
 gates publishing, and BigQuery serves the results. All of it is Terraform, tested, monitored, and can be torn
 down and replayed with one command each.
 
@@ -13,6 +14,14 @@ Coinbase websocket ──► Cloud Run ingester ──► Managed Kafka ──�
                                                                                                    ▼
                                        BigQuery ◄── gold.ohlcv_1m (main) ◄── DQ gate ◄── gold (audit branch) ◄── silver
                                        analysts      published bars        write-audit-publish   1-min bars      typed, deduped
+
+trading simulator ──► Postgres ──► Debezium (Kafka Connect) ──► trading.public.* (compacted) ──► bronze.cdc_events
+(paper trades vs      accounts,     logical decoding,             one topic per table              raw change events
+ the live ticker)     orders, fills initial snapshot                                                     │
+                          ▲                                                                              ▼
+                          └──── reconciliation (JDBC) ──── DQ gate ◄── gold.fills_execution ◄── silver.trading_*
+                                                                       slippage vs audited bars   latest row per key,
+                                                                                                  deletes, PII tokenized
 ```
 
 | Concern | How it is handled here | Where |
@@ -20,7 +29,11 @@ Coinbase websocket ──► Cloud Run ingester ──► Managed Kafka ──�
 | Ingestion | Websocket client with reconnect/backoff, idempotent Kafka producer, at-least-once | `ingest/app.py` |
 | Data contract | Every message parsed into a typed `Trade` or rejected with a reason to a dead-letter topic | `ingest/events.py` |
 | Streaming | Spark Structured Streaming Kafka → Iceberg, exactly-once via checkpointed offsets | `lakehouse/stream_bronze.py` |
-| Incremental batch | Iceberg streaming reads with `availableNow`: each run processes only new snapshots | `lakehouse/silver.py`, `gold.py` |
+| Incremental batch | Iceberg streaming reads that catch up and stop: each run processes only new snapshots | `lakehouse/incremental.py` |
+| Change data capture | Debezium (pgoutput) → Kafka → bronze; silver applies the latest change per key with an LSN guard, deletes as tombstones | `lakehouse/cdc.py` |
+| PII | Email tokenized with a keyed hash (key in Secret Manager, never in a query plan); names dropped | `lakehouse/cdc.py`, `secrets.py` |
+| Right to erasure | Deleted accounts' raw events purged from bronze, snapshot expiry completes it, overdue erasures fail DQ | `lakehouse/erasure.py` |
+| Source reconciliation | Silver compared with the trading database over JDBC (IAM auth): settled rows missing or stale block publishing | `lakehouse/trading_dq.py` |
 | Idempotency | Insert-only `MERGE` on the natural key; replaying input changes nothing | `lakehouse/silver.py` |
 | Late data | Gold recomputes every minute touched by new trades, from all of silver | `lakehouse/gold.py` |
 | Lakehouse | Iceberg v2 on GCS, BigLake REST catalog, readable by Spark and BigQuery | `infra/catalog.tf` |
@@ -37,18 +50,25 @@ Coinbase websocket ──► Cloud Run ingester ──► Managed Kafka ──�
 
 ## Operating it
 
-Prerequisites: `gcloud` (logged in, project set), `terraform` ≥ 1.9, `uv`, Java 21 (for the Spark tests).
+Prerequisites: `gcloud` (logged in, project set), `terraform` ≥ 1.11, `uv`, Java 21 (for the Spark tests),
+Docker (for the CDC end-to-end test).
 
 ```bash
 make ci       # lint, types, terraform validate, all tests (local Spark + Iceberg, no cloud)
 make up       # bootstrap state, infra (~25 min), ingester image + service, deploy code and DAGs
 make verify   # ~15 min later: counts, freshness, latest bars and DQ results via BigQuery
 make down     # destroy everything and print any leftovers (should be none)
+
+make cdc-up      # local CDC stack: Postgres + Kafka + Debezium (compose.yaml)
+make trading     # run the simulator against it
+make test-e2e    # Postgres -> Debezium -> Kafka -> Spark -> silver, replay, reconciliation, all real
+CDC=true make up # also the cloud trading source; build its image first with `make trading-image`
 ```
 
 **Cost.** Roughly $1.5–2/hour while up: Managed Kafka (3 vCPU minimum) ≈ $0.34/h, Composer 3 small ≈ $0.3–0.5/h,
 the streaming Spark batch ≈ $0.7/h, plus small amounts for Cloud Run, NAT and each 30-minute pipeline batch.
-The stack is ephemeral by design: bring it up, run it, `make down`. Volume is deliberately small: two products (`var.products`), a few
+`CDC=true` adds Cloud SQL (db-f1-micro ≈ $0.01/h) and a Managed Kafka Connect cluster (≈ $0.36/h at 3 vCPU),
+so it is off by default. The stack is ephemeral by design: bring it up, run it, `make down`. Volume is deliberately small: two products (`var.products`), a few
 trades per second. The design does not change at scale; only sizes do.
 
 ## Layers and tables
@@ -60,6 +80,10 @@ trades per second. The design does not change at scale; only sizes do.
 | `silver.trades_quarantine` | one rejected bronze row | reason + original payload |
 | `gold.ohlcv_1m` | one product-minute | open/high/low/close/volume/VWAP; `main` = audited, `audit` = latest |
 | `silver.dim_products` | one version of one product | SCD2 over `[valid_from, valid_to)`; daily catalogue snapshot |
+| `bronze.cdc_events` | one Debezium change event | raw envelope + Kafka coordinates, per topic and day |
+| `silver.trading_accounts` / `_orders` / `_fills` | one source row (latest version) | deleted rows kept as tombstones (`cdc_deleted`), `cdc_lsn` orders changes |
+| `gold.fills_execution` | one fill | joined to its order and the audited bar of its minute; slippage in bps vs VWAP; own WAP branch |
+| `ops.erasure_log` | one erased account | when the raw data went, and the deadline for its physical removal |
 | `ops.dq_results` | one check result per run | full history of data quality |
 
 Query from BigQuery (catalog name = warehouse bucket name):
@@ -74,6 +98,9 @@ SELECT * FROM `PROJECT.PROJECT-lake-warehouse.gold.ohlcv_1m` ORDER BY minute DES
 2. **Kafka → bronze: exactly-once per record.** Offsets live in the Spark checkpoint, committed with each Iceberg snapshot.
 3. **bronze → silver: effectively exactly-once.** Incremental reads may replay a micro-batch after a failure, but the insert-only merge on `(product_id, trade_id)` makes replays no-ops, and it also absorbs step 1's duplicates.
 4. **silver → gold: deterministic recompute** of every touched minute, so reruns converge to the same bars.
+5. **Postgres → silver (CDC): converges to the source.** Debezium is at-least-once; silver keeps the change with
+   the highest LSN per key, so duplicates and out-of-order replays are no-ops. The e2e test replays every topic
+   from offset zero and checks nothing changes.
 
 ## Runbook
 
@@ -89,6 +116,9 @@ SELECT * FROM `PROJECT.PROJECT-lake-warehouse.gold.ohlcv_1m` ORDER BY minute DES
 | A release is bad | `gs://<ops>/code/RELEASE` names the release every DAG runs | point `RELEASE` at the previous release; the next DAG run uses it |
 | History is wrong after a logic fix | `sql/ops/snapshot_history.sql` to find when it changed | deploy the fix, trigger `lakehouse_reprocess` with `start`/`end`; silver and gold for those days are rebuilt from bronze in one commit each, and `main` moves only if DQ passes |
 | Many small files, slow queries | `sql/ops/file_layout.sql` | check the `lakehouse_maintenance` DAG ran; it compacts and expires snapshots |
+| Trading DQ: `cdc_*_missing_or_stale` blocks `fills_execution` | `ops.dq_results` details; is the connector `RUNNING`? (`gcloud managed-kafka connectors describe trading-postgres --connect-cluster lake-connect --location us-central1`) | a stopped connector resumes from its replication slot without loss; if the slot was dropped, delete the connector's offsets and let it re-snapshot (silver absorbs the snapshot idempotently) |
+| Cloud SQL disk growing | `SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots` | an inactive slot retains WAL forever: restart the connector, or drop the slot if the connector is gone for good |
+| DQ `erasure_overdue` | `ops.erasure_log` and the table's `.snapshots`: a snapshot older than the erasure is still retained | run `lakehouse_maintenance`; snapshot expiry deletes the files only those snapshots referenced |
 | `make down` exits non-zero | it prints what survived; usually the subnet, held by Cloud Run's egress IP | wait a few minutes and run `make down` again |
 
 The first row's backfill has been exercised in the cloud: four gaps (746 trades) left by ingester redeploys were
@@ -135,7 +165,11 @@ Found in live runs, not by tests:
 ## Design decisions
 
 - **Iceberg + REST catalog instead of native BigQuery tables:** an open table format, readable by Spark and BigQuery without copies, with branches and time travel. Iceberg branches are what make write-audit-publish possible without copying data.
-- **Streaming into bronze, incremental batch after it:** low-latency capture with cheap, debuggable transforms. Silver and gold use streaming *reads* with `availableNow`, so there are no hand-rolled watermark tables and no always-on cost.
+- **Streaming into bronze, incremental batch after it:** low-latency capture with cheap, debuggable transforms. Silver and gold use streaming *reads* that catch up and stop, so there are no hand-rolled watermark tables and no always-on cost.
+- **`trigger(once=True)`, not `availableNow`:** Iceberg 1.12 plans every `availableNow` run from the stream's *first* offset, so once maintenance expired that snapshot (3 days), every incremental job failed. `once` plans from the last committed offset. Found while testing erasure; a regression test fails on `availableNow`.
+- **CDC lands raw in bronze, applied in batch:** Debezium topics stream into `bronze.cdc_events` like the market data, and the pipeline applies them with one `MERGE` per table. Bronze keeps every change, so silver can be rebuilt and erasure has one place to purge.
+- **IAM database auth, no shared passwords:** Debezium and Spark log in to Cloud SQL as their service accounts through the Cloud SQL connector; only the simulator, which owns the tables, has a password, generated write-only so it never enters Terraform state.
+- **Public IP with connector enforcement instead of private IP:** the instance accepts only Cloud SQL connector connections (IAM + TLS). Private IP needs VPC peering, whose teardown is known to fail and hold the VPC.
 - **One Spark batch for silver→gold→DQ:** serverless batches pay startup and a billing minimum each, so three stages in one session cost a third as much. The stages stay separate modules.
 - **Gold excluded from compaction:** compaction commits to `main`, which would stop `main` from being an ancestor of `audit` and break fast-forward publishing.
 - **Iceberg catalog cache disabled:** `foreachBatch` runs in a cloned session with its own catalog instance, so a cached table in the parent serves stale snapshots. The tests caught this.
@@ -145,6 +179,8 @@ Found in live runs, not by tests:
 
 ```
 ingest/      websocket → Kafka service (Dockerfile, Cloud Build)
+trading/     paper-trading simulator (schema, Dockerfile) and the local connector registration
+connect/     the Debezium connector config, shared by compose and Terraform
 lakehouse/   Spark jobs: stream_bronze, silver, gold, dq, pipeline, maintenance, backfill, reprocess,
              dim_products; local.py is the on-disk Iceberg session used by tests
 dags/        Airflow DAGs + common/lakehouse.py (batch spec builder)
@@ -175,6 +211,14 @@ nothing.
 
 ## Known limits
 
+- **CDC is verified locally only:** the whole trading product (Debezium, reconciliation, erasure) runs end to end
+  against real Postgres, Kafka and Debezium in `make test-e2e`, but `CDC=true` has never been applied. Terraform
+  validates and plans; unproven until applied: the Connect cluster's minimum size and price, Connect workers
+  reaching Cloud SQL's public IP through NAT, the grants the simulator issues to IAM users, and the socket factory
+  login from serverless Spark.
+- **Provider gap:** the Connect cluster's `secret_paths` is merged upstream but not in a provider release yet; this
+  design does not need it (IAM auth), so nothing waits on it.
+- **The `once=True` fix** is proven on local Iceberg 1.12; the serverless runtime bundles its own Iceberg version.
 - **Verified locally only, not yet in the cloud:** reprocessing (`lakehouse_reprocess`). The SCD2 dimension,
   acknowledged-only `published` counts, and gap → backfill → continuity 0 have all run in the cloud, deployed
   by `deploy.yml`.
@@ -187,3 +231,5 @@ nothing.
 - Local tests run Spark 4.1 + Iceberg 1.12; the serverless 4.0 runtime runs Spark 4.2 (Iceberg publishes no 4.2 runtime jar yet).
 - A replayed silver micro-batch can append its quarantined rows twice (inspection table only).
 - The Spark stream's checkpoint must not lag the 3-day snapshot retention, or the incremental readers lose their position.
+- Erasure is physically complete only after snapshot expiry (≤ 4 days); until then the data is unreadable from
+  current tables but still in retained snapshots, which `erasure_overdue` watches.

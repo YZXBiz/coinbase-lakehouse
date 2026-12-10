@@ -9,7 +9,7 @@ import pytest
 DAGS = Path(__file__).parent.parent / "dags"
 sys.path.insert(0, str(DAGS))  # Composer puts the dags folder on sys.path; mirror that for `common`
 
-from common.lakehouse import batch_id, batch_spec, kafka_properties  # noqa: E402
+from common.lakehouse import batch_id, batch_spec, kafka_properties, pipeline_properties  # noqa: E402
 
 CFG = {
     "project_id": "p",
@@ -78,3 +78,11 @@ def test_batch_ids_are_valid_and_unique():
     assert a.startswith("stream-bronze-20261210-073000-")
     assert len(a) <= 63
     assert a == a.lower()
+
+
+def test_pipeline_gets_the_pii_secret_name_and_jdbc_jars_only_with_cdc():
+    secret = "projects/p/secrets/lake-pii-key/versions/latest"
+    off = pipeline_properties({"pii_key_secret": secret, "source_jdbc_url": ""})
+    assert off == {"spark.dataproc.driverEnv.LAKEHOUSE_PII_KEY_SECRET": secret}
+    on = pipeline_properties({"pii_key_secret": secret, "source_jdbc_url": "jdbc:postgresql:///trading?x"})
+    assert "postgres-socket-factory" in on["spark.jars.packages"]

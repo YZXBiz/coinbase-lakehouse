@@ -2,12 +2,14 @@
 
 Starts compose.yaml (the same stack as `make cdc-up`), changes the trading database with SQL, and checks that
 silver converges to exactly the database's state, including a delete, a multi-row transaction, the initial
-snapshot, and a full replay of every event from Kafka offset zero.
+snapshot, and a full replay of every event from Kafka offset zero. Then reconciles silver against the database
+over JDBC as a read-only user, the way the pipeline audits it in production.
 """
 
 import hashlib
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +18,8 @@ import pytest
 import requests
 from pyspark.sql import SparkSession
 
-from lakehouse import cdc
+from lakehouse import cdc, trading_dq
+from lakehouse.dq import Severity, Window
 from lakehouse.stream_bronze import cdc_query, kafka_options
 from lakehouse.tables import Tables
 from trading import local_connector
@@ -153,3 +156,18 @@ def test_silver_converges_to_the_database_through_real_cdc(stack: None, lake: La
     before = silver_state(spark, t)
     drain(lake, str(tmp_path / "bronze-replay"), str(tmp_path / "silver-replay"))
     assert silver_state(spark, t) == before
+
+    # Reconciliation over JDBC, with only the grants the simulator gives the reader (SELECT, nothing else).
+    with db() as conn:
+        conn.execute("DROP ROLE IF EXISTS lakehouse_reader")
+        conn.execute("CREATE ROLE lakehouse_reader LOGIN PASSWORD 'local-dev-only'")
+        apply_schema(conn, reader_user="lakehouse_reader")
+    source = trading_dq.jdbc_source(
+        spark, "jdbc:postgresql://localhost:15432/trading?user=lakehouse_reader&password=local-dev-only"
+    )
+    now = datetime.now(UTC).replace(tzinfo=None)
+    everything = Window(start=now - timedelta(hours=1), settled=now + timedelta(hours=1), now=now)  # all settled
+    results = [
+        r for spec in cdc.TABLES for r in trading_dq.reconcile(spark, t, spec, source[spec.source_table], everything)
+    ]
+    assert [r.check_name for r in results if r.severity is Severity.ERROR and not r.passed] == []

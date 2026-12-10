@@ -34,14 +34,18 @@ SOURCE_QUERIES: Final = {
 MAX_SLIPPAGE_BPS = 500.0
 
 
-def jdbc_source(spark: SparkSession, url: str, user: str, password: str) -> dict[str, DataFrame]:
-    """Each table's (key, version) straight from the trading database. Spark redacts `password` in plans."""
+def jdbc_source(spark: SparkSession, url: str) -> dict[str, DataFrame]:
+    """Each table's (key, version) straight from the trading database.
+
+    The URL carries the authentication. In the cloud that is IAM: the Cloud SQL socket factory logs in as the
+    batch's service account with a short-lived token (`enableIamAuth=true`), so no password exists to leak.
+    """
     return {
+        # Named explicitly: --packages jars load in a child classloader that java.sql.DriverManager cannot see.
         name: spark.read.format("jdbc")
+        .option("driver", "org.postgresql.Driver")
         .option("url", url)
         .option("query", sql)
-        .option("user", user)
-        .option("password", password)
         .load()
         for name, sql in SOURCE_QUERIES.items()
     }

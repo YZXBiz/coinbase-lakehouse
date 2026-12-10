@@ -28,6 +28,7 @@ dev = [
 ]
 trading = [
     "psycopg[binary]>=3.3.10",
+    "requests>=2.32",
 ]
 
 [tool.uv]

@@ -35,6 +35,9 @@ locals {
     spark_runtime_version = var.spark_runtime_version
     kafka_bootstrap       = local.kafka_bootstrap
     topic_raw             = local.topics.raw
+    cdc_topic_pattern     = "trading\\.public\\..+"
+    pii_key_secret        = "${google_secret_manager_secret.pii_key.id}/versions/latest"
+    source_jdbc_url       = local.source_jdbc_url # empty when CDC is off: the pipeline skips reconciliation
     stream_ttl_seconds    = var.stream_ttl_seconds
   }
 }
@@ -52,6 +55,8 @@ resource "google_project_service" "apis" {
     "managedkafka.googleapis.com",
     "monitoring.googleapis.com",
     "run.googleapis.com",
+    "secretmanager.googleapis.com",
+    "sqladmin.googleapis.com",
     "storage.googleapis.com",
   ])
   service = each.value

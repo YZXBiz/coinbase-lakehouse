@@ -1,10 +1,14 @@
 terraform {
-  required_version = ">= 1.9"
+  required_version = ">= 1.11" # ephemeral values and write-only arguments keep secrets out of state
 
   required_providers {
     google = {
       source  = "hashicorp/google"
       version = "~> 8.12"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.9"
     }
     time = {
       source  = "hashicorp/time"

@@ -10,15 +10,12 @@ separate Airflow tasks later is a DAG change only. A failed audit blocks only it
 """
 
 import argparse
-import os
 import sys
 
 from lakehouse import cdc, cli, dq, erasure, gold, silver, trading_dq, trading_gold
 from lakehouse.dq import Window
 from lakehouse.log import log
-from lakehouse.secrets import access_secret, pii_key
-
-SOURCE_PASSWORD_SECRET_ENV = "LAKEHOUSE_SOURCE_PASSWORD_SECRET"  # noqa: S105 (env var name)
+from lakehouse.secrets import pii_key
 
 
 def main() -> None:
@@ -26,7 +23,6 @@ def main() -> None:
         p.add_argument("--window-hours", type=int, default=3)
         p.add_argument("--max-lag-minutes", type=float, default=20)
         p.add_argument("--source-jdbc-url", default="", help="trading database, for reconciliation; empty skips it")
-        p.add_argument("--source-user", default="lakehouse_reader")
 
     args = cli.parse(configure=configure)
     e = args.extra
@@ -40,10 +36,7 @@ def main() -> None:
     log("stage_done", {"stage": "market", "published": market_ok})
 
     trading_gold.run(spark, tables)
-    source = None
-    if e.source_jdbc_url:
-        password = access_secret(os.environ[SOURCE_PASSWORD_SECRET_ENV])
-        source = trading_dq.jdbc_source(spark, e.source_jdbc_url, e.source_user, password)
+    source = trading_dq.jdbc_source(spark, e.source_jdbc_url) if e.source_jdbc_url else None
     trading_ok = trading_dq.audit_and_publish(
         spark, tables, Window.ending_now(e.window_hours), source, e.max_lag_minutes
     )

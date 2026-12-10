@@ -45,6 +45,18 @@ def kafka_properties() -> dict[str, str]:
     return {"spark.jars.packages": KAFKA_PACKAGES, "spark.jars.excludes": KAFKA_EXCLUDES}
 
 
+# Reconciliation reads the trading database: the JDBC driver plus Cloud SQL's socket factory (IAM login).
+SOURCE_PACKAGES = "org.postgresql:postgresql:42.7.15,com.google.cloud.sql:postgres-socket-factory:1.31.2"
+
+
+def pipeline_properties(cfg: dict[str, Any]) -> dict[str, str]:
+    """The pipeline's driver gets the PII key's secret *name* (never the key) and, with CDC on, the JDBC jars."""
+    props: dict[str, str] = {"spark.dataproc.driverEnv.LAKEHOUSE_PII_KEY_SECRET": cfg["pii_key_secret"]}
+    if cfg["source_jdbc_url"]:
+        props["spark.jars.packages"] = SOURCE_PACKAGES
+    return props
+
+
 def catalog_properties(cfg: dict[str, Any]) -> dict[str, str]:
     prefix = "spark.sql.catalog.lake"
     return {

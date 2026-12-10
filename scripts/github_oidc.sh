@@ -28,16 +28,18 @@ gcloud iam workload-identity-pools providers describe github --location=global -
 gcloud iam service-accounts describe "$SA" --project "$PROJECT" >/dev/null 2>&1 ||
   gcloud iam service-accounts create lake-deployer --project "$PROJECT" --display-name="Terraform deployer (GitHub)"
 
-# Terraform creates resources (editor) and grants IAM on service accounts and buckets.
-for role in roles/editor roles/iam.serviceAccountAdmin roles/storage.admin; do
+# Terraform creates resources (editor) and grants IAM on service accounts, buckets and secrets.
+for role in roles/editor roles/iam.serviceAccountAdmin roles/storage.admin roles/secretmanager.admin; do
   gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=$role \
     --condition=None --quiet >/dev/null
 done
 # Project IAM admin, but able to grant only the workload roles infra/iam.tf uses: the project is shared, so the
-# deployer must not be able to grant itself (or anyone) owner. Keep this list in step with infra/iam.tf.
+# deployer must not be able to grant itself (or anyone) owner. Keep this list in step with infra/iam.tf and
+# infra/trading.tf.
 GRANTABLE="'roles/managedkafka.client', 'roles/logging.logWriter', 'roles/monitoring.metricWriter',
   'roles/dataproc.worker', 'roles/biglake.editor', 'roles/serviceusage.serviceUsageConsumer',
-  'roles/bigquery.dataEditor', 'roles/bigquery.jobUser', 'roles/composer.worker', 'roles/dataproc.editor'"
+  'roles/bigquery.dataEditor', 'roles/bigquery.jobUser', 'roles/composer.worker', 'roles/dataproc.editor',
+  'roles/cloudsql.client', 'roles/cloudsql.instanceUser'"
 CONDITION=$(mktemp)
 trap 'rm -f "$CONDITION"' EXIT
 cat >"$CONDITION" <<YAML

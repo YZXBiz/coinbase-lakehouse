@@ -667,6 +667,7 @@ spark = [
 ]
 trading = [
     { name = "psycopg", extra = ["binary"] },
+    { name = "requests" },
 ]
 
 [package.metadata]
@@ -689,7 +690,10 @@ ingest = [
     { name = "websockets", specifier = ">=15" },
 ]
 spark = [{ name = "pyspark", specifier = "==4.1.4" }]
-trading = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" }]
+trading = [
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
+    { name = "requests", specifier = ">=2.32" },
+]
 
 [[package]]
 name = "colorama"

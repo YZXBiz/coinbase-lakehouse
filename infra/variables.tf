@@ -53,3 +53,15 @@ variable "stream_ttl_seconds" {
   type        = number
   default     = 10800
 }
+
+variable "cdc_enabled" {
+  description = "Create the trading source: Cloud SQL, Managed Kafka Connect with Debezium, the simulator. Bills per hour (~$0.4/h), so off unless asked for."
+  type        = bool
+  default     = false
+}
+
+variable "trading_image" {
+  description = "Trading simulator image. Empty means the worker pool is not created yet (`make trading-image` builds it)."
+  type        = string
+  default     = ""
+}

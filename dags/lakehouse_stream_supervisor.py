@@ -37,7 +37,15 @@ def lakehouse_stream_supervisor() -> None:
             return f"stream healthy: {running[0]}"
         bid = run_spark(
             STREAM_JOB,
-            ["--kafka-bootstrap", cfg["kafka_bootstrap"], "--topic", cfg["topic_raw"]],
+            [
+                "--kafka-bootstrap",
+                cfg["kafka_bootstrap"],
+                "--topic",
+                cfg["topic_raw"],
+                # Subscribing to a pattern no topic matches yet is harmless: Debezium's topics join when they appear.
+                "--cdc-topic-pattern",
+                cfg["cdc_topic_pattern"],
+            ],
             ttl_seconds=int(cfg.get("stream_ttl_seconds", 4 * 3600)),
             wait=False,
             extra=kafka_properties(),
