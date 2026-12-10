@@ -41,6 +41,10 @@ class Tables:
         return f"{self.catalog}.gold.ohlcv_1m"
 
     @property
+    def fills_execution(self) -> str:
+        return f"{self.catalog}.gold.fills_execution"
+
+    @property
     def dq_results(self) -> str:
         return f"{self.catalog}.ops.dq_results"
 
@@ -138,12 +142,7 @@ def ensure_tables(spark: SparkSession, t: Tables) -> None:
         COMMENT '1-minute OHLCV bars. main holds only audited data (write-audit-publish).'
         TBLPROPERTIES ({COMMON_PROPERTIES}, 'write.wap.enabled' = 'true')
     """)
-    existing_refs = {r["name"] for r in spark.sql(f"SELECT name FROM {t.gold}.refs").collect()}
-    if AUDIT_BRANCH not in existing_refs:
-        # A branch needs a snapshot to point at; an empty commit gives a brand-new table one.
-        if "main" not in existing_refs:
-            spark.sql(f"DELETE FROM {t.gold} WHERE false")
-        spark.sql(f"ALTER TABLE {t.gold} CREATE BRANCH IF NOT EXISTS {AUDIT_BRANCH}")
+    ensure_audit_branch(spark, t.gold)
 
     spark.sql(f"""
         CREATE TABLE IF NOT EXISTS {t.dim_products} (
@@ -182,9 +181,11 @@ def ensure_tables(spark: SparkSession, t: Tables) -> None:
         TBLPROPERTIES ({COMMON_PROPERTIES})
     """)
 
-    from lakehouse.cdc import ensure_cdc_tables  # cdc builds on this module's Tables
+    from lakehouse.cdc import ensure_cdc_tables  # both build on this module's Tables
+    from lakehouse.trading_gold import ensure_fills_execution
 
     ensure_cdc_tables(spark, t)
+    ensure_fills_execution(spark, t)
 
 
 # Schema changes to tables that already exist, checked on every start and applied only where still needed.
@@ -197,6 +198,24 @@ def migrate(spark: SparkSession, t: Tables) -> None:
         table = getattr(t, table_attr)
         if not spark.table(table).schema[column].nullable:
             spark.sql(f"ALTER TABLE {table} ALTER COLUMN {column} DROP NOT NULL")
+
+
+def ensure_audit_branch(spark: SparkSession, table: str) -> None:
+    """Write-audit-publish needs an `audit` branch, and readers need a `main` to read before the first publish
+    (an empty table, not an error). Both are created once, so start-up commits nothing after that."""
+
+    def refs() -> dict[str, int]:
+        return {r["name"]: r["snapshot_id"] for r in spark.sql(f"SELECT name, snapshot_id FROM {table}.refs").collect()}
+
+    if AUDIT_BRANCH not in refs():
+        # A branch needs a snapshot to point at; on a brand-new table this commits an empty one.
+        spark.sql(f"ALTER TABLE {table} CREATE BRANCH IF NOT EXISTS {AUDIT_BRANCH}")
+    current = refs()
+    if "main" not in current:
+        catalog, short = table.split(".", 1)
+        spark.sql(
+            f"CALL {catalog}.system.set_current_snapshot(table => '{short}', snapshot_id => {current[AUDIT_BRANCH]})"
+        )
 
 
 def has_snapshot(spark: SparkSession, table: str) -> bool:

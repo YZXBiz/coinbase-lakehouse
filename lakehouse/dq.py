@@ -179,12 +179,14 @@ def record(spark: SparkSession, t: Tables, run_id: str, results: list[CheckResul
     spark.createDataFrame(rows, spark.table(t.dq_results).schema).writeTo(t.dq_results).append()
 
 
-def publish(spark: SparkSession, t: Tables) -> str | None:
-    """Fast-forward gold main to the audited branch. Returns the published snapshot id, None if nothing new."""
-    refs = {r["name"]: r["snapshot_id"] for r in spark.sql(f"SELECT name, snapshot_id FROM {t.gold}.refs").collect()}
+def publish(spark: SparkSession, t: Tables, table: str | None = None) -> str | None:
+    """Fast-forward main to the audited branch (gold bars unless another WAP table is named).
+    Returns the published snapshot id, None if there was nothing new."""
+    table = table or t.gold
+    refs = {r["name"]: r["snapshot_id"] for r in spark.sql(f"SELECT name, snapshot_id FROM {table}.refs").collect()}
     if refs.get("main") == refs[AUDIT_BRANCH]:
         return None
-    spark.sql(f"CALL {t.catalog}.system.fast_forward('{t.short(t.gold)}', 'main', '{AUDIT_BRANCH}')")
+    spark.sql(f"CALL {t.catalog}.system.fast_forward('{t.short(table)}', 'main', '{AUDIT_BRANCH}')")
     return str(refs[AUDIT_BRANCH])
 
 

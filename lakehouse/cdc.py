@@ -12,9 +12,11 @@ always-on stream lands them unchanged in bronze. This job applies them to silver
 4. Postgres sends unchanged TOASTed values as a placeholder; those columns keep their current value.
 
 PII never reaches silver in the clear: email becomes a keyed hash (stable, joinable, not reversible without the
-key) and full_name is not carried at all.
+key, which comes from Secret Manager and never appears in a query plan) and full_name is not carried at all.
 """
 
+import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -167,11 +169,23 @@ def ensure_cdc_tables(spark: SparkSession, t: Tables) -> None:
         """)
 
 
-def _value(image: SparkColumn, col: Col, pii_key: str) -> SparkColumn:
+def tokenizer(pii_key: str) -> Callable[[SparkColumn], SparkColumn]:
+    """Keyed sha-256 of the lower-cased value, as a Python UDF on purpose: a key passed as a SQL literal would be
+    printed in query plans, the Spark UI and event logs. Inside the function it ships only as serialized code."""
+
+    def token(value: str | None) -> str | None:
+        if value is None:
+            return None
+        return hashlib.sha256((pii_key + value.lower()).encode()).hexdigest()
+
+    return F.udf(token, StringType(), useArrow=False)
+
+
+def _value(image: SparkColumn, col: Col, token: Callable[[SparkColumn], SparkColumn]) -> SparkColumn:
     raw = image[col.source_name]
     raw = F.when(raw == UNAVAILABLE, F.lit(None)).otherwise(raw)
     if col.transform is Transform.TOKEN:
-        return F.sha2(F.concat(F.lit(pii_key), F.lower(raw)), 256)
+        return token(raw)
     return raw.cast(col.sql_type)
 
 
@@ -182,10 +196,11 @@ def changes(events: DataFrame, spec: CdcTable, pii_key: str) -> DataFrame:
     )
     # Truncates (t) and logical messages (m) carry no row; schema changes arrive as ordinary events.
     parsed = parsed.where(F.col("e.op").isin("c", "u", "d", "r"))
+    token = tokenizer(pii_key)
     after, before = F.col("e.after"), F.col("e.before")
     deleted = F.col("e.op") == "d"
     selected = [F.coalesce(after[k.name], before[k.name]).cast(k.sql_type).alias(k.name) for k in spec.key]
-    selected += [F.when(deleted, F.lit(None)).otherwise(_value(after, c, pii_key)).alias(c.name) for c in spec.columns]
+    selected += [F.when(deleted, F.lit(None)).otherwise(_value(after, c, token)).alias(c.name) for c in spec.columns]
     selected += [(after[c.source_name] == UNAVAILABLE).alias(f"_unavailable_{c.name}") for c in spec.columns]
     selected += [
         deleted.alias("cdc_deleted"),
