@@ -10,6 +10,7 @@ A lineage outage never fails a job: the event is logged as a warning and the dat
 
 import json
 import os
+import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Generator
@@ -75,8 +76,9 @@ def ensure_lineage_events(spark: SparkSession, t: Tables) -> None:
 
 
 def dataset(name: str) -> dict[str, str]:
-    scheme, sep, rest = name.partition("://")
-    return {"namespace": scheme, "name": rest} if sep else {"namespace": f"iceberg://{NAMESPACE}", "name": name}
+    """Dataplex has no OpenLineage namespace for Iceberg tables in a BigLake REST catalog (it rejects
+    `iceberg://...` with 400), but accepts `custom` names; external sources keep their scheme in the name."""
+    return {"namespace": "custom", "name": f"{NAMESPACE}.{name.replace('://', '.')}"}
 
 
 def event(job: str, run_id: str, event_type: str, now: datetime) -> dict[str, object]:
@@ -99,8 +101,11 @@ def _send_to_dataplex(parent: str, body: dict[str, object]) -> None:
         data=json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {metadata_token()}", "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=10):  # noqa: S310 (fixed https URL)
-        pass
+    try:
+        with urllib.request.urlopen(request, timeout=10):  # noqa: S310 (fixed https URL)
+            pass
+    except urllib.error.HTTPError as e:  # the body says why, e.g. an unrecognized dataset name
+        raise RuntimeError(f"Data Lineage API {e.code}: {e.read().decode()[:300]}") from e
 
 
 def emit(spark: SparkSession, t: Tables, job: str, run_id: str, event_type: str) -> None:

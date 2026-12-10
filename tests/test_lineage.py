@@ -25,8 +25,12 @@ def test_events_follow_openlineage():
     e = lineage.event("gold", "0b0e5e51-2b3e-4b5e-9a3e-000000000001", "COMPLETE", datetime(2026, 12, 10, tzinfo=UTC))
     assert e["eventTime"] == "2026-12-10T00:00:00Z"
     assert e["job"] == {"namespace": "coinbase-lakehouse", "name": "gold"}
-    assert e["inputs"] == [{"namespace": "iceberg://coinbase-lakehouse", "name": "silver.trades"}]
-    assert lineage.dataset("postgres://trading") == {"namespace": "postgres", "name": "trading"}
+    # The form Dataplex accepted when this was run against the real Data Lineage API.
+    assert e["inputs"] == [{"namespace": "custom", "name": "coinbase-lakehouse.silver.trades"}]
+    assert lineage.dataset("postgres://trading") == {
+        "namespace": "custom",
+        "name": "coinbase-lakehouse.postgres.trading",
+    }
 
 
 @pytest.mark.spark

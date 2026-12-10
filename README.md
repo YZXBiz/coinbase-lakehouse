@@ -198,7 +198,7 @@ Found in live runs, not by tests:
 
 - **Iceberg + REST catalog instead of native BigQuery tables:** an open table format, readable by Spark and BigQuery without copies, with branches and time travel. Iceberg branches are what make write-audit-publish possible without copying data.
 - **Streaming into bronze, incremental batch after it:** low-latency capture with cheap, debuggable transforms. Silver and gold use streaming *reads* that catch up and stop, so there are no hand-rolled watermark tables and no always-on cost.
-- **`trigger(once=True)`, not `availableNow`:** Iceberg 1.12 plans every `availableNow` run from the stream's *first* offset, so once maintenance expired that snapshot (3 days), every incremental job failed. `once` plans from the last committed offset. Found while testing erasure; a regression test fails on `availableNow`.
+- **`trigger(once=True)`, not `availableNow`:** Iceberg 1.12 plans every `availableNow` run from the stream's *first* offset, so once maintenance expired that snapshot (3 days), every incremental job failed. `once` plans from the last committed offset. Found while testing erasure; a regression test fails on `availableNow`. (A cloud probe showed the serverless runtime's Spark 4.2 build is not affected; `once` is correct on both.)
 - **CDC lands raw in bronze, applied in batch:** Debezium topics stream into `bronze.cdc_events` like the market data, and the pipeline applies them with one `MERGE` per table. Bronze keeps every change, so silver can be rebuilt and erasure has one place to purge.
 - **IAM database auth, no shared passwords:** Debezium and Spark log in to Cloud SQL as their service accounts through the Cloud SQL connector; only the simulator, which owns the tables, has a password, generated write-only so it never enters Terraform state.
 - **Public IP with connector enforcement instead of private IP:** the instance accepts only Cloud SQL connector connections (IAM + TLS). Private IP needs VPC peering, whose teardown is known to fail and hold the VPC.
@@ -251,7 +251,9 @@ nothing.
   login from serverless Spark.
 - **Provider gap:** the Connect cluster's `secret_paths` is merged upstream but not in a provider release yet; this
   design does not need it (IAM auth), so nothing waits on it.
-- **The `once=True` fix** is proven on local Iceberg 1.12; the serverless runtime bundles its own Iceberg version.
+- **The `once=True` fix, checked in the cloud:** a probe on the serverless 4.0 runtime (Iceberg 1.12.0 on
+  Google's Spark 4.2 build) found that `availableNow` survives the expiry there too, so the bug is in the OSS
+  Spark 4.1 integration used locally. `once` works on both, so all jobs use it.
 - **Verified locally only, not yet in the cloud:** reprocessing (`lakehouse_reprocess`). The SCD2 dimension,
   acknowledged-only `published` counts, and gap → backfill → continuity 0 have all run in the cloud, deployed
   by `deploy.yml`.
