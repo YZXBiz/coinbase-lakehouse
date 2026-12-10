@@ -13,16 +13,18 @@ Lake = tuple[SparkSession, Tables, str]
 
 
 def test_every_dataset_in_the_lineage_map_is_a_contracted_table_or_an_external_source():
-    tables = set(contracts.objects(contracts.load()))
-    for job, (inputs, outputs) in lineage.JOBS.items():
-        for name in (*inputs, *outputs):
+    tables = set(contracts.tables(contracts.load()))
+    for job, io in lineage.JOBS.items():
+        for name in (*io.inputs, *io.outputs):
             assert name in tables or "://" in name, f"{job}: {name} is neither a lake table nor scheme://source"
 
 
 def test_events_follow_openlineage():
     from datetime import UTC, datetime
 
-    e = lineage.event("gold", "0b0e5e51-2b3e-4b5e-9a3e-000000000001", "COMPLETE", datetime(2026, 12, 10, tzinfo=UTC))
+    e = lineage.event(
+        "gold", "0b0e5e51-2b3e-4b5e-9a3e-000000000001", lineage.RunState.COMPLETE, datetime(2026, 12, 10, tzinfo=UTC)
+    )
     assert e["eventTime"] == "2026-12-10T00:00:00Z"
     assert e["job"] == {"namespace": "coinbase-lakehouse", "name": "gold"}
     # The form Dataplex accepted when this was run against the real Data Lineage API.

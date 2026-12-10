@@ -1,18 +1,24 @@
 """Data contracts (ODCS) as the source of truth for every lake table, and the checks that keep them true.
 
+The YAML is validated against the ODCS JSON schema and parsed into typed, immutable objects once, at load. An
+unknown classification or a missing layer fails there, so the checks below work on facts, not on dictionaries:
+
 - drift: a table's real schema vs its contract (columns, types, nullability), both directions
 - breaking changes: a change consumers would notice needs a new major version
-- classification: every column is classified, and cleartext personal data (`restricted`) stays in bronze
+- classification: cleartext personal data (`restricted`) stays in bronze
 - catalog: a readable index of datasets, owners and SLAs, generated from the contracts
 """
 
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import jsonschema
+import jsonschema.protocols
 import yaml
 
 ROOT = Path(__file__).parent
@@ -20,123 +26,231 @@ CONTRACTS = ROOT / "contracts"
 ODCS_SCHEMA = ROOT / "odcs-json-schema-v3.2.0.json"
 CATALOG = ROOT / "CATALOG.md"
 
-# Ordered from least to most sensitive.
-CLASSIFICATIONS = ("public", "internal", "confidential", "restricted")
-# Where each classification may live. Restricted = cleartext personal data: only raw landing tables hold it,
-# readable by the pipeline alone; everything downstream gets tokens or nothing.
-ALLOWED_LAYERS = {
-    "public": {"bronze", "silver", "gold", "ops"},
-    "internal": {"bronze", "silver", "gold", "ops"},
-    "confidential": {"bronze", "silver", "gold", "ops"},
-    "restricted": {"bronze"},
+
+class Classification(StrEnum):
+    """Declared from least to most sensitive: the order is the sensitivity ranking."""
+
+    PUBLIC = "public"
+    INTERNAL = "internal"
+    CONFIDENTIAL = "confidential"  # pseudonymous personal data: account ids, email tokens, trading activity
+    RESTRICTED = "restricted"  # cleartext personal data
+
+    @property
+    def rank(self) -> int:
+        return list(Classification).index(self)
+
+
+class Layer(StrEnum):
+    BRONZE = "bronze"
+    SILVER = "silver"
+    GOLD = "gold"
+    OPS = "ops"
+
+
+# Restricted data lives only in raw landing tables, which the pipeline alone reads; downstream gets tokens or nothing.
+ALLOWED_LAYERS: dict[Classification, frozenset[Layer]] = {
+    Classification.PUBLIC: frozenset(Layer),
+    Classification.INTERNAL: frozenset(Layer),
+    Classification.CONFIDENTIAL: frozenset(Layer),
+    Classification.RESTRICTED: frozenset({Layer.BRONZE}),
 }
 
-Contract = dict[str, Any]
+
+class ContractError(ValueError):
+    """A contract file that is not valid ODCS, or breaks this repository's conventions."""
 
 
 @dataclass(frozen=True, slots=True)
 class Column:
+    """A column as the table really has it."""
+
     name: str
     physical_type: str
     required: bool
 
 
+@dataclass(frozen=True, slots=True)
+class ColumnSpec:
+    """A column as the contract promises it."""
+
+    name: str
+    physical_type: str
+    required: bool
+    classification: Classification
+
+
+@dataclass(frozen=True, slots=True)
+class TableSpec:
+    name: str
+    physical_name: str  # namespace.table, e.g. gold.ohlcv_1m
+    layer: Layer
+    description: str
+    granularity: str
+    columns: tuple[ColumnSpec, ...]
+    quality_checks: tuple[str, ...]  # DQ check names that enforce the contract
+
+    @property
+    def sensitivity(self) -> Classification:
+        return max((c.classification for c in self.columns), key=lambda c: c.rank)
+
+
+@dataclass(frozen=True, slots=True)
+class Sla:
+    property: str
+    value: float
+    unit: str
+    element: str
+
+
+@dataclass(frozen=True, slots=True)
+class Contract:
+    id: str
+    version: str
+    data_product: str
+    owners: tuple[str, ...]
+    tables: tuple[TableSpec, ...]
+    slas: tuple[Sla, ...]
+
+    @property
+    def major(self) -> int:
+        return int(self.version.split(".", maxsplit=1)[0])
+
+
+@cache
+def _validator() -> jsonschema.protocols.Validator:
+    return jsonschema.Draft201909Validator(json.loads(ODCS_SCHEMA.read_text()))
+
+
+def odcs_errors(document: Mapping[str, Any]) -> list[str]:
+    """Where a raw contract document breaks the ODCS JSON schema; empty means valid."""
+    return [f"{'/'.join(map(str, e.path)) or '<root>'}: {e.message}" for e in _validator().iter_errors(document)]
+
+
+def _layer(obj: Mapping[str, Any]) -> Layer:
+    tags = [str(t).removeprefix("layer:") for t in obj.get("tags", []) if str(t).startswith("layer:")]
+    if len(tags) != 1 or tags[0] not in Layer:
+        raise ContractError(
+            f"{obj['physicalName']}: needs exactly one layer tag, one of {[f'layer:{x}' for x in Layer]}"
+        )
+    return Layer(tags[0])
+
+
+def _column(table: str, p: Mapping[str, Any]) -> ColumnSpec:
+    cls = p.get("classification")
+    if cls not in Classification:
+        raise ContractError(
+            f"{table}.{p['name']}: classification {cls!r} is not one of {[c.value for c in Classification]}"
+        )
+    return ColumnSpec(p["name"], p["physicalType"], bool(p.get("required", False)), Classification(cls))
+
+
+def parse(document: Mapping[str, Any]) -> Contract:
+    """The only door from YAML into the typed model: ODCS-valid and complete, or ContractError."""
+    if errors := odcs_errors(document):
+        raise ContractError(f"{document.get('id', '<no id>')} is not valid ODCS: {errors}")
+    tables = tuple(
+        TableSpec(
+            name=obj["name"],
+            physical_name=obj["physicalName"],
+            layer=_layer(obj),
+            description=obj["description"],
+            granularity=obj["dataGranularityDescription"],
+            columns=tuple(_column(obj["physicalName"], p) for p in obj["properties"]),
+            quality_checks=tuple(q["implementation"] for q in obj.get("quality", [])),
+        )
+        for obj in document.get("schema", [])
+    )
+    return Contract(
+        id=document["id"],
+        version=document["version"],
+        data_product=document["dataProduct"],
+        owners=tuple(m["username"] for m in document["team"]["members"] if m.get("role") == "owner"),
+        tables=tables,
+        slas=tuple(
+            Sla(s["property"], s["value"], s.get("unit", ""), s.get("element", ""))
+            for s in document.get("slaProperties", [])
+        ),
+    )
+
+
+def read(path: Path) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text())
+
+
 def load(directory: Path = CONTRACTS) -> dict[str, Contract]:
     """Every contract, by file name."""
-    return {p.name: yaml.safe_load(p.read_text()) for p in sorted(directory.glob("*.odcs.yaml"))}
+    return {p.name: parse(read(p)) for p in sorted(directory.glob("*.odcs.yaml"))}
 
 
-def odcs_errors(contract: Contract) -> list[str]:
-    validator = jsonschema.Draft201909Validator(json.loads(ODCS_SCHEMA.read_text()))
-    return [f"{'/'.join(map(str, e.path)) or '<root>'}: {e.message}" for e in validator.iter_errors(contract)]
-
-
-def objects(contracts: Mapping[str, Contract]) -> dict[str, tuple[Contract, dict[str, Any]]]:
-    """Each table (physicalName, e.g. gold.ohlcv_1m) with its contract and schema object. Fails on duplicates."""
-    found: dict[str, tuple[Contract, dict[str, Any]]] = {}
+def tables(contracts: Mapping[str, Contract]) -> dict[str, tuple[Contract, TableSpec]]:
+    """Each table (by physical name) with its contract. A table in two contracts is an error."""
+    found: dict[str, tuple[Contract, TableSpec]] = {}
     for contract in contracts.values():
-        for obj in contract.get("schema", []):
-            table = obj["physicalName"]
-            if table in found:
-                raise ValueError(f"{table} is in two contracts: {found[table][0]['id']} and {contract['id']}")
-            found[table] = (contract, obj)
+        for table in contract.tables:
+            if table.physical_name in found:
+                other = found[table.physical_name][0].id
+                raise ContractError(f"{table.physical_name} is in two contracts: {other} and {contract.id}")
+            found[table.physical_name] = (contract, table)
     return found
 
 
-def layer(obj: Mapping[str, Any]) -> str:
-    tags = [str(t).removeprefix("layer:") for t in obj.get("tags", []) if str(t).startswith("layer:")]
-    if len(tags) != 1:
-        raise ValueError(f"{obj['physicalName']} needs exactly one layer:<name> tag")
-    return tags[0]
-
-
-def drift(obj: Mapping[str, Any], actual: Iterable[Column]) -> list[str]:
+def drift(spec: TableSpec, actual: Iterable[Column]) -> list[str]:
     """Differences between a table and its contract; empty means they agree."""
-    table = obj["physicalName"]
-    expected = {p["name"]: p for p in obj["properties"]}
+    expected = {c.name: c for c in spec.columns}
     real = {c.name: c for c in actual}
-    problems = [f"{table}.{n}: in the table, not in the contract" for n in real.keys() - expected.keys()]
-    problems += [f"{table}.{n}: in the contract, not in the table" for n in expected.keys() - real.keys()]
-    for name in sorted(expected.keys() & real.keys()):
-        p, c = expected[name], real[name]
-        if p["physicalType"] != c.physical_type:
-            problems.append(f"{table}.{name}: contract says {p['physicalType']}, table has {c.physical_type}")
-        if bool(p.get("required", False)) != c.required:
-            problems.append(f"{table}.{name}: contract required={p.get('required', False)}, table {c.required}")
+    name = spec.physical_name
+    problems = [f"{name}.{n}: in the table, not in the contract" for n in real.keys() - expected.keys()]
+    problems += [f"{name}.{n}: in the contract, not in the table" for n in expected.keys() - real.keys()]
+    for col in sorted(expected.keys() & real.keys()):
+        promised, has = expected[col], real[col]
+        if promised.physical_type != has.physical_type:
+            problems.append(f"{name}.{col}: contract says {promised.physical_type}, table has {has.physical_type}")
+        if promised.required != has.required:
+            problems.append(f"{name}.{col}: contract required={promised.required}, table {has.required}")
     return sorted(problems)
 
 
 def classification_problems(contracts: Mapping[str, Contract]) -> list[str]:
-    problems = []
-    for table, (_, obj) in objects(contracts).items():
-        where = layer(obj)
-        for p in obj["properties"]:
-            cls = p.get("classification")
-            if cls not in CLASSIFICATIONS:
-                problems.append(f"{table}.{p['name']}: classification {cls!r} is not one of {CLASSIFICATIONS}")
-            elif where not in ALLOWED_LAYERS[cls]:
-                problems.append(f"{table}.{p['name']}: {cls} data may not live in the {where} layer")
-    return problems
+    return [
+        f"{name}.{c.name}: {c.classification} data may not live in the {spec.layer} layer"
+        for name, (_, spec) in tables(contracts).items()
+        for c in spec.columns
+        if spec.layer not in ALLOWED_LAYERS[c.classification]
+    ]
 
 
 def breaking_changes(old: Contract, new: Contract) -> list[str]:
     """What would break a consumer of `old`: a table or column gone, a type changed, a column newly required."""
     changes = []
-    old_objects = {o["name"]: o for o in old.get("schema", [])}
-    new_objects = {o["name"]: o for o in new.get("schema", [])}
-    for name, obj in old_objects.items():
-        if name not in new_objects:
-            changes.append(f"table {name} removed")
+    after_tables = {t.name: t for t in new.tables}
+    for before in old.tables:
+        after = after_tables.get(before.name)
+        if after is None:
+            changes.append(f"table {before.name} removed")
             continue
-        before = {p["name"]: p for p in obj["properties"]}
-        after = {p["name"]: p for p in new_objects[name]["properties"]}
-        for col, p in before.items():
-            if col not in after:
-                changes.append(f"{name}.{col} removed")
-            elif after[col]["physicalType"] != p["physicalType"]:
-                changes.append(f"{name}.{col} type {p['physicalType']} -> {after[col]['physicalType']}")
-            elif after[col].get("required", False) and not p.get("required", False):
-                changes.append(f"{name}.{col} became required")
+        after_columns = {c.name: c for c in after.columns}
+        for col in before.columns:
+            now = after_columns.get(col.name)
+            if now is None:
+                changes.append(f"{before.name}.{col.name} removed")
+            elif now.physical_type != col.physical_type:
+                changes.append(f"{before.name}.{col.name} type {col.physical_type} -> {now.physical_type}")
+            elif now.required and not col.required:
+                changes.append(f"{before.name}.{col.name} became required")
     return changes
-
-
-def major(version: str) -> int:
-    return int(version.split(".", maxsplit=1)[0])
 
 
 def version_problem(old: Contract, new: Contract) -> str | None:
     """A breaking change without a major version bump is the one thing the gate refuses."""
     changes = breaking_changes(old, new)
-    if changes and major(new["version"]) <= major(old["version"]):
-        return f"{new['id']}: breaking changes need a major version bump ({old['version']} -> ?): {changes}"
+    if changes and new.major <= old.major:
+        return f"{new.id}: breaking changes need a major version bump ({old.version} -> ?): {changes}"
     return None
 
 
-def quality_implementations(contracts: Mapping[str, Contract]) -> dict[str, str]:
+def quality_checks(contracts: Mapping[str, Contract]) -> dict[str, str]:
     """Every DQ check a contract promises, with its table."""
-    return {
-        q["implementation"]: table for table, (_, obj) in objects(contracts).items() for q in obj.get("quality", [])
-    }
+    return {check: name for name, (_, spec) in tables(contracts).items() for check in spec.quality_checks}
 
 
 def render_catalog(contracts: Mapping[str, Contract]) -> str:
@@ -148,18 +262,13 @@ def render_catalog(contracts: Mapping[str, Contract]) -> str:
         "| Table | Data product | Owner | Sensitivity | Grain | Description |",
         "|---|---|---|---|---|---|",
     ]
-    for table, (contract, obj) in sorted(objects(contracts).items()):
-        owners = ", ".join(m["username"] for m in contract["team"]["members"] if m.get("role") == "owner")
-        highest = max((p["classification"] for p in obj["properties"]), key=CLASSIFICATIONS.index)
+    for name, (contract, spec) in sorted(tables(contracts).items()):
         lines.append(
-            f"| `{table}` | {contract['dataProduct']} v{contract['version']} | {owners} | {highest} | "
-            f"{obj['dataGranularityDescription']} | {obj['description']} |"
+            f"| `{name}` | {contract.data_product} v{contract.version} | {', '.join(contract.owners)} | "
+            f"{spec.sensitivity} | {spec.granularity} | {spec.description} |"
         )
     lines += ["", "## Service levels", "", "| Data product | Property | Value | Element |", "|---|---|---|---|"]
     for contract in contracts.values():
-        for sla in contract.get("slaProperties", []):
-            lines.append(
-                f"| {contract['dataProduct']} | {sla['property']} | {sla['value']} {sla.get('unit', '')} | "
-                f"`{sla.get('element', '')}` |"
-            )
+        for sla in contract.slas:
+            lines.append(f"| {contract.data_product} | {sla.property} | {sla.value} {sla.unit} | `{sla.element}` |")
     return "\n".join(lines) + "\n"

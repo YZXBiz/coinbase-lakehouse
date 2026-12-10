@@ -24,6 +24,10 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: uv sync --frozen
+      - uses: actions/cache@v6 # Spark's --packages jars: a Maven Central hiccup must not fail the build
+        with:
+          path: ~/.ivy2.5.2
+          key: ivy-${{ hashFiles('lakehouse/local.py') }}
       - name: lint
         run: make lint
       - name: types
@@ -49,6 +53,10 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: uv sync --frozen
+      - uses: actions/cache@v6 # Spark's --packages jars: a Maven Central hiccup must not fail the build
+        with:
+          path: ~/.ivy2.5.2
+          key: ivy-${{ hashFiles('lakehouse/local.py') }}
       - run: make test-e2e
 
   terraform:

@@ -18,7 +18,7 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
 
 def at(ref: str, name: str) -> contracts.Contract | None:
     shown = git("show", f"{ref}:governance/contracts/{name}")
-    return yaml.safe_load(shown.stdout) if shown.returncode == 0 else None
+    return contracts.parse(yaml.safe_load(shown.stdout)) if shown.returncode == 0 else None
 
 
 def main() -> None:

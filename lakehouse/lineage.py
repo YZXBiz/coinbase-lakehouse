@@ -15,7 +15,9 @@ import urllib.request
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Final
 
 from pyspark.sql import SparkSession
@@ -29,21 +31,33 @@ PRODUCER: Final = "https://github.com/YZXBiz/coinbase-lakehouse"
 SCHEMA_URL: Final = "https://openlineage.io/spec/2-0-2/OpenLineage.json#/definitions/RunEvent"
 DATA_LINEAGE_ENV: Final = "LAKEHOUSE_LINEAGE_PARENT"  # projects/<p>/locations/<region>; unset = lake table only
 
-# job -> (inputs, outputs). Tables are namespace.table; external sources are scheme://name.
-JOBS: Final[dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
-    "silver": (("bronze.trades_raw",), ("silver.trades", "silver.trades_quarantine")),
-    "silver_cdc": (
-        ("bronze.cdc_events",),
-        ("silver.trading_accounts", "silver.trading_orders", "silver.trading_fills"),
+
+class RunState(StrEnum):
+    """OpenLineage run event types this repository emits."""
+
+    START = "START"
+    COMPLETE = "COMPLETE"
+    FAIL = "FAIL"
+
+
+@dataclass(frozen=True, slots=True)
+class Io:
+    """What a job reads and writes. Tables are namespace.table; external sources are scheme://name."""
+
+    inputs: tuple[str, ...]
+    outputs: tuple[str, ...]
+
+
+JOBS: Final[dict[str, Io]] = {
+    "silver": Io(("bronze.trades_raw",), ("silver.trades", "silver.trades_quarantine")),
+    "silver_cdc": Io(
+        ("bronze.cdc_events",), ("silver.trading_accounts", "silver.trading_orders", "silver.trading_fills")
     ),
-    "erasure": (("silver.trading_accounts",), ("bronze.cdc_events", "ops.erasure_log")),
-    "gold": (("silver.trades",), ("gold.ohlcv_1m",)),
-    "market_dq": (("silver.trades", "silver.trades_quarantine", "gold.ohlcv_1m"), ("ops.dq_results",)),
-    "trading_gold": (
-        ("silver.trading_fills", "silver.trading_orders", "gold.ohlcv_1m"),
-        ("gold.fills_execution",),
-    ),
-    "trading_dq": (
+    "erasure": Io(("silver.trading_accounts",), ("bronze.cdc_events", "ops.erasure_log")),
+    "gold": Io(("silver.trades",), ("gold.ohlcv_1m",)),
+    "market_dq": Io(("silver.trades", "silver.trades_quarantine", "gold.ohlcv_1m"), ("ops.dq_results",)),
+    "trading_gold": Io(("silver.trading_fills", "silver.trading_orders", "gold.ohlcv_1m"), ("gold.fills_execution",)),
+    "trading_dq": Io(
         (
             "silver.trading_accounts",
             "silver.trading_orders",
@@ -81,15 +95,15 @@ def dataset(name: str) -> dict[str, str]:
     return {"namespace": "custom", "name": f"{NAMESPACE}.{name.replace('://', '.')}"}
 
 
-def event(job: str, run_id: str, event_type: str, now: datetime) -> dict[str, object]:
-    inputs, outputs = JOBS[job]
+def event(job: str, run_id: str, state: RunState, now: datetime) -> dict[str, object]:
+    io = JOBS[job]
     return {
-        "eventType": event_type,
+        "eventType": state.value,
         "eventTime": now.isoformat().replace("+00:00", "Z"),
         "run": {"runId": run_id},
         "job": {"namespace": NAMESPACE, "name": job},
-        "inputs": [dataset(i) for i in inputs],
-        "outputs": [dataset(o) for o in outputs],
+        "inputs": [dataset(i) for i in io.inputs],
+        "outputs": [dataset(o) for o in io.outputs],
         "producer": PRODUCER,
         "schemaURL": SCHEMA_URL,
     }
@@ -108,27 +122,27 @@ def _send_to_dataplex(parent: str, body: dict[str, object]) -> None:
         raise RuntimeError(f"Data Lineage API {e.code}: {e.read().decode()[:300]}") from e
 
 
-def emit(spark: SparkSession, t: Tables, job: str, run_id: str, event_type: str) -> None:
+def emit(spark: SparkSession, t: Tables, job: str, run_id: str, state: RunState) -> None:
     now = datetime.now(UTC)
-    body = event(job, run_id, event_type, now)
-    inputs, outputs = JOBS[job]
-    row = [(now.replace(tzinfo=None), job, run_id, event_type, list(inputs), list(outputs), json.dumps(body))]
+    body = event(job, run_id, state, now)
+    io = JOBS[job]
+    row = [(now.replace(tzinfo=None), job, run_id, state.value, list(io.inputs), list(io.outputs), json.dumps(body))]
     try:
         spark.createDataFrame(row, spark.table(t.lineage_events).schema).writeTo(t.lineage_events).append()
         if parent := os.environ.get(DATA_LINEAGE_ENV, ""):
             _send_to_dataplex(parent, body)
     except Exception as e:
-        log("lineage_failed", {"job": job, "event_type": event_type, "error": str(e)[:300]}, "WARNING")
+        log("lineage_failed", {"job": job, "event_type": state.value, "error": str(e)[:300]}, "WARNING")
 
 
 @contextmanager
 def tracked(spark: SparkSession, t: Tables, job: str) -> Generator[None]:
     """START before the job, COMPLETE after it, FAIL (then re-raise) if it raises."""
     run_id = str(uuid.uuid4())
-    emit(spark, t, job, run_id, "START")
+    emit(spark, t, job, run_id, RunState.START)
     try:
         yield
     except BaseException:
-        emit(spark, t, job, run_id, "FAIL")
+        emit(spark, t, job, run_id, RunState.FAIL)
         raise
-    emit(spark, t, job, run_id, "COMPLETE")
+    emit(spark, t, job, run_id, RunState.COMPLETE)
