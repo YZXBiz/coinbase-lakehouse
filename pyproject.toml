@@ -1,9 +1,9 @@
 [project]
 name = "coinbase-lakehouse"
 version = "0.1.0"
-description = "Streaming lakehouse on GCP: Coinbase trades -> Kafka -> Spark -> Iceberg, orchestrated by Airflow"
+description = "Streaming lakehouse on GCP: Coinbase trades and a CDC-captured trading database through Kafka, Spark, Flink and Iceberg"
 requires-python = ">=3.13,<3.14"
-# Runtime dependencies of the ingester container. Spark jobs use only pyspark (provided by the runtime) and the stdlib.
+# Nothing at the top level: each deployable installs only its own group (the Spark runtime provides pyspark).
 dependencies = []
 
 [dependency-groups]

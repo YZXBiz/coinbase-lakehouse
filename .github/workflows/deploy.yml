@@ -1,7 +1,7 @@
 # Delivery: plan on pull requests that touch infra; ship only when started by hand.
 # Shipping brings up an always-on stack (Kafka, Composer, a streaming Spark job, ~$1.5-2/hour), so a push
 # must never start one by accident. In a real team, `push: branches: [main]` goes back here.
-# Auth is keyless (Workload Identity Federation); see README "CI/CD setup" for the one-time GCP side.
+# Auth is keyless (Workload Identity Federation); see README "CI/CD" for the one-time GCP side.
 name: deploy
 
 on:

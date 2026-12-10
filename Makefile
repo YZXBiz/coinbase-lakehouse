@@ -11,7 +11,7 @@ TRADING_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/trading
 .PHONY: help catalog ci lint typecheck test test-e2e test-fast cdc-up cdc-down flink-up trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
 
 help:          ## list targets
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 # ---------- quality gates (same commands CI runs) ----------
 ci: lint typecheck tf-check test   ## everything CI runs
@@ -31,6 +31,9 @@ test-e2e:      ## end to end in Docker: CDC through Spark to silver, and the Fli
 
 test-fast:     ## unit tests only (no Spark)
 	AIRFLOW_HOME=$$(mktemp -d) AIRFLOW__CORE__LOAD_EXAMPLES=False uv run pytest -q -m "not spark"
+
+catalog:       ## regenerate governance/CATALOG.md from the data contracts
+	uv run python -c "from governance import contracts; contracts.CATALOG.write_text(contracts.render_catalog(contracts.load()))"
 
 cdc-up:        ## local CDC stack: Postgres + Kafka + Debezium, connector registered
 	docker compose up -d --wait
@@ -108,6 +111,3 @@ logs-ingester: ## recent ingester logs
 
 logs-spark:    ## recent structured logs from Spark jobs
 	gcloud logging read 'resource.type="cloud_dataproc_batch" AND jsonPayload.message:"\"event\""' --limit=30 --freshness=1h --format='value(timestamp,resource.labels.batch_id,jsonPayload.message)'
-
-catalog:       ## regenerate governance/CATALOG.md from the data contracts
-	uv run python -c "from governance import contracts; contracts.CATALOG.write_text(contracts.render_catalog(contracts.load()))"

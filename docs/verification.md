@@ -1,0 +1,52 @@
+# What is proven, and where
+
+Three levels of evidence. **Unit/Spark tests** (`make ci`): local Spark 4.1 + Iceberg 1.12 on disk, no network.
+**End to end** (`make test-e2e`): real Postgres, Kafka, Debezium and Flink in Docker. **Cloud**: the stack applied
+to GCP and run on live Coinbase data, last on 2026-12-10. CI runs the first two on every push.
+
+| Capability | Tests | End to end | Cloud |
+|---|---|---|---|
+| Ingester: parse, DLQ, acknowledged-only counts | ✓ | | ✓ |
+| Ingester: websocket reconnect | | | ✓ (gaps it left were caught and refetched) |
+| Kafka → bronze stream, restart from checkpoint | | ✓ | ✓ |
+| Silver/gold incremental, idempotent replays | ✓ | | ✓ |
+| Write-audit-publish (blocking DQ holds `main`) | ✓ | | passing path only |
+| Gap → backfill → continuity back to 0 | ✓ | | ✓ (746 trades refetched) |
+| SCD2 product dimension | ✓ | | ✓ |
+| Reprocessing a date range | ✓ | | |
+| CDC: snapshot, updates, deletes, transactions, full replay | ✓ | ✓ | ✓ (Managed Kafka Connect, IAM auth) |
+| Source reconciliation over JDBC | ✓ | ✓ (read-only role) | ✓ (IAM login, 1,008 fills) |
+| Erasure: purge, overdue check, snapshot expiry | ✓ | | ✓ (17 accounts, 55 events) |
+| PII: keyed tokens, leak guard, classification | ✓ | | ✓ |
+| Contracts: ODCS validity, drift, breaking-change gate | ✓ | | n/a (CI) |
+| Lineage to `ops.lineage_events` and Dataplex | ✓ | | ✓ (`fills_execution` → 3 inputs) |
+| Flink real-time slippage, savepoint restart | | ✓ | |
+| Alerts | | | defined, never seen firing |
+| Teardown leaves nothing billable | | | ✓ (`make down` lists leftovers) |
+
+Every end-to-end test has been checked against a mutation it must catch: removing the Flink source's idle timeout
+leaves every bar empty; resuming without the savepoint re-emits every row; Postgres's default replica identity
+leaves a deleted fill in the output; `availableNow` in place of `once` fails after snapshot expiry.
+
+## Known limits
+
+- **Flink is not deployed to GCP.** It would need a Flink cluster on GKE or Dataproc. Its output is a Kafka topic,
+  outside the contract model, so it has no ODCS contract or lineage events. A fill whose order or bar arrives more
+  than 2 hours late (the state TTL) stays unjoined in the stream; the batch still covers it.
+- **The cloud CDC run submitted batches directly**, with the DAGs' own spec builder, not through Composer. The DAG
+  wiring is proven by unit tests (`tests/test_dags.py`).
+- **Runtime versions differ:** local Spark 4.1 + Iceberg 1.12; the serverless 4.0 runtime is Google's Spark 4.2
+  build (Iceberg publishes no 4.2 runtime jar yet). A probe found the `availableNow` expiry bug only in OSS 4.1;
+  `once` is correct on both, so every job uses it.
+- **No notification channel** is configured by default: pass `-var alert_email=...`.
+- **A replayed silver micro-batch can append its quarantined rows twice.** It is an inspection table only.
+- **The Spark stream's checkpoint must not lag the 3-day snapshot retention**, or incremental readers lose their
+  position (the CDC reader resets and replays bronze on its own; the market readers do not).
+- **Erasure is physically complete only after snapshot expiry** (≤ 4 days); until then the data is gone from
+  current tables but still in retained snapshots, which `erasure_overdue` watches.
+- **Shared GCP project:**
+  - `CDC=true` binds two Cloud SQL roles to the project's Managed Kafka service agent, and `make down` removes
+    them for any other stack using it.
+  - `lake-deployer` holds a conditional project-IAM-admin binding, so `gcloud projects add-iam-policy-binding`
+    on this project needs an explicit `--condition`.
+- **Provider gap:** Kafka Connect's `secret_paths` is not in a provider release yet. Nothing here needs it (IAM auth).
