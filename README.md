@@ -190,6 +190,17 @@ Found in live runs, not by tests:
 - **A fresh network makes concurrent Spark batches fail once.** On the first CI deploy, four batches started
   together and three failed with "Failed to associate Dataproc firewall policy"; Airflow's retries started all
   of them within ten minutes. Self-healing, so it stays a known first-run effect rather than serialised startup.
+- **Dataplex rejects OpenLineage datasets it has no namespace for.** Every lineage event got 400 with
+  `iceberg://` names; Dataplex knows nothing of Iceberg tables in a BigLake REST catalog, but accepts the
+  documented `custom` namespace. A lineage outage never failed a job (by design), so this showed only as warnings.
+- **Deleting the VPC took 92 minutes** on Google's side after Cloud Run direct egress, with nothing attached, and
+  blocked the next `make up` on the network's name. Networks now get a per-stack suffix: a replay never waits
+  for the previous teardown.
+- **An apply died with its client** (the machine's session ended mid-apply). Google finished creating the Connect
+  cluster, but Terraform never recorded it, and the GCS state lock stayed held. Recovery:
+  `terraform force-unlock <generation of default.tflock>`, since the GCS backend's lock id is the object
+  generation, not the id inside the file. Then `terraform import` the orphan and apply again. Nothing was
+  created twice.
 - **Teardown is not one command's worth of guarantees:** the catalog refuses deletion while Spark-created
   tables exist (`scripts/drop_catalog.py` empties it), and Cloud Run's VPC egress holds a subnet IP for a while
   after the service is gone, so `make down` retries and exits non-zero if anything survives.
@@ -244,11 +255,14 @@ nothing.
 
 ## Known limits
 
-- **CDC is verified locally only:** the whole trading product (Debezium, reconciliation, erasure) runs end to end
-  against real Postgres, Kafka and Debezium in `make test-e2e`, but `CDC=true` has never been applied. Terraform
-  validates and plans; unproven until applied: the Connect cluster's minimum size and price, Connect workers
-  reaching Cloud SQL's public IP through NAT, the grants the simulator issues to IAM users, and the socket factory
-  login from serverless Spark.
+- **CDC verified in the cloud (2026-12-10), without Composer:** batches were submitted with the DAGs' own spec
+  builder, so the DAG wiring itself is proven by unit tests only. The run proved:
+  - the simulator's grants to IAM users on Cloud SQL;
+  - Debezium on Managed Kafka Connect at 3 vCPU / 3 GiB, logging in by IAM through NAT, with compacted topics;
+  - the stream into bronze, and the pipeline's IAM JDBC login: reconciliation passed, 1,008 fills published;
+  - erasure on real closures: 17 accounts, 55 events purged;
+  - lineage in Dataplex: `fills_execution` traces to its three inputs.
+  Not seen: an alert firing, and reprocessing in the cloud.
 - **Provider gap:** the Connect cluster's `secret_paths` is merged upstream but not in a provider release yet; this
   design does not need it (IAM auth), so nothing waits on it.
 - **The `once=True` fix, checked in the cloud:** a probe on the serverless 4.0 runtime (Iceberg 1.12.0 on
