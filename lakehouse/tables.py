@@ -6,6 +6,7 @@ Layers (medallion):
   silver: one typed, validated, deduplicated row per trade. Invalid rows go to a quarantine table.
   gold:   1-minute OHLCV bars, published through write-audit-publish (only audited data reaches `main`).
   ops:    data quality results, kept as history.
+CDC tables (trading database) are declared in lakehouse/cdc.py and created here too.
 """
 
 from dataclasses import dataclass
@@ -22,6 +23,10 @@ class Tables:
     @property
     def bronze(self) -> str:
         return f"{self.catalog}.bronze.trades_raw"
+
+    @property
+    def bronze_cdc(self) -> str:
+        return f"{self.catalog}.bronze.cdc_events"
 
     @property
     def silver(self) -> str:
@@ -176,6 +181,10 @@ def ensure_tables(spark: SparkSession, t: Tables) -> None:
         COMMENT 'History of every data quality check run.'
         TBLPROPERTIES ({COMMON_PROPERTIES})
     """)
+
+    from lakehouse.cdc import ensure_cdc_tables  # cdc builds on this module's Tables
+
+    ensure_cdc_tables(spark, t)
 
 
 # Schema changes to tables that already exist, checked on every start and applied only where still needed.

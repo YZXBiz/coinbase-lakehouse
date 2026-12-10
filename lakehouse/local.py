@@ -9,13 +9,14 @@ from pyspark.sql import SparkSession
 # shortcut: pyspark 4.1 locally vs Spark 4.2 on the serverless 4.0 runtime, because Iceberg publishes
 # no Spark 4.2 runtime jar yet; bump both when it does.
 ICEBERG_PACKAGE = "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0"
+KAFKA_PACKAGE = "org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4"  # matches the local pyspark
 
 
-def local_session(warehouse: str, app_name: str = "local") -> SparkSession:
+def local_session(warehouse: str, app_name: str = "local", extra_packages: tuple[str, ...] = ()) -> SparkSession:
     session = (
         SparkSession.builder.master("local[2]")
         .appName(app_name)
-        .config("spark.jars.packages", ICEBERG_PACKAGE)
+        .config("spark.jars.packages", ",".join((ICEBERG_PACKAGE, *extra_packages)))
         .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
         .config("spark.sql.catalog.lake", "org.apache.iceberg.spark.SparkCatalog")
         .config("spark.sql.catalog.lake.type", "hadoop")

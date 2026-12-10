@@ -5,7 +5,7 @@ TF      := terraform -chdir=infra
 TFVARS  := -var project_id=$(PROJECT)
 IMAGE_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/ingester
 
-.PHONY: help ci lint typecheck test test-fast tf-check bootstrap plan infra image ingester deploy up verify down logs-ingester logs-spark
+.PHONY: help ci lint typecheck test test-e2e test-fast cdc-up cdc-down trading tf-check bootstrap plan infra image ingester deploy up verify down logs-ingester logs-spark
 
 help:          ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -23,8 +23,21 @@ typecheck:     ## ty, every rule an error
 test:          ## all tests, including local Spark + Iceberg
 	AIRFLOW_HOME=$$(mktemp -d) AIRFLOW__CORE__LOAD_EXAMPLES=False uv run pytest -q
 
+test-e2e:      ## end-to-end CDC: real Postgres, Kafka and Debezium in Docker through to silver
+	AIRFLOW_HOME=$$(mktemp -d) uv run pytest -q -m e2e
+
 test-fast:     ## unit tests only (no Spark)
 	AIRFLOW_HOME=$$(mktemp -d) AIRFLOW__CORE__LOAD_EXAMPLES=False uv run pytest -q -m "not spark"
+
+cdc-up:        ## local CDC stack: Postgres + Kafka + Debezium, connector registered
+	docker compose up -d --wait
+	uv run python -m trading.local_connector
+
+cdc-down:      ## stop the local CDC stack and delete its data
+	docker compose down -v
+
+trading:       ## run the paper-trading service against the local database
+	DATABASE_URL=postgresql://trading:local-dev-only@localhost:15432/trading uv run python -m trading.simulator
 
 tf-check:      ## terraform fmt + validate (in a throwaway copy, so the real backend setup is never touched)
 	terraform -chdir=infra fmt -check -recursive

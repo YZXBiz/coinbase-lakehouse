@@ -1,0 +1,23 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "tasks.max": "1",
+  "plugin.name": "pgoutput",
+  "publication.name": "dbz_publication",
+  "publication.autocreate.mode": "disabled",
+  "slot.name": "dbz_trading",
+  "topic.prefix": "trading",
+  "table.include.list": "public.accounts,public.orders,public.fills",
+  "snapshot.mode": "initial",
+  "decimal.handling.mode": "string",
+  "tombstones.on.delete": "true",
+  "heartbeat.interval.ms": "10000",
+  "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "key.converter.schemas.enable": "false",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+  "topic.creation.default.partitions": "3",
+  "topic.creation.default.replication.factor": "-1",
+  "topic.creation.default.cleanup.policy": "compact",
+  "topic.creation.default.delete.retention.ms": "86400000",
+  "topic.creation.default.segment.ms": "3600000"
+}

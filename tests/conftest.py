@@ -16,9 +16,9 @@ logging.getLogger("py4j").setLevel(logging.WARNING)
 
 @pytest.fixture(scope="session")
 def spark(tmp_path_factory: pytest.TempPathFactory) -> Iterator["SparkSession"]:
-    from lakehouse.local import local_session
+    from lakehouse.local import KAFKA_PACKAGE, local_session
 
-    session = local_session(str(tmp_path_factory.mktemp("warehouse")), "tests")
+    session = local_session(str(tmp_path_factory.mktemp("warehouse")), "tests", extra_packages=(KAFKA_PACKAGE,))
     yield session
     session.stop()
 

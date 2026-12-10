@@ -29,6 +29,21 @@ jobs:
       - name: tests (unit, DAG integrity, Spark + Iceberg end-to-end)
         run: make test
 
+  cdc-e2e:
+    # Real Postgres, Kafka and Debezium (compose.yaml) through Spark to silver; separate so the main job stays fast.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2 # immutable releases: no floating major tag
+        with:
+          enable-cache: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: uv sync --frozen
+      - run: make test-e2e
+
   terraform:
     runs-on: ubuntu-latest
     steps:
