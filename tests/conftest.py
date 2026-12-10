@@ -28,10 +28,10 @@ def spark(tmp_path_factory: pytest.TempPathFactory) -> Iterator["SparkSession"]:
 @pytest.fixture
 def lake(spark: "SparkSession", tmp_path: Path) -> tuple["SparkSession", "Tables", str]:
     """Fresh tables and checkpoints for every test."""
-    from lakehouse.tables import Tables, ensure_tables
+    from lakehouse.tables import NAMESPACES, Tables, ensure_tables
 
     tables = Tables("lake")
-    for ns in ("bronze", "silver", "gold", "ops"):
+    for ns in NAMESPACES:
         for row in spark.sql(f"SHOW TABLES IN lake.{ns}").collect() if _exists(spark, ns) else []:
             spark.sql(f"DROP TABLE lake.{ns}.{row['tableName']} PURGE")
     ensure_tables(spark, tables)

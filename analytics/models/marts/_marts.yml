@@ -1,0 +1,40 @@
+version: 2
+
+# Every test has an explicit name: the data contracts (governance/contracts/analytics.odcs.yaml) refer to them.
+models:
+  - name: market_daily
+    description: One row per product and UTC day, rolled up from the audited 1-minute bars.
+    data_tests:
+      - unique_combination:
+          name: market_daily_unique_product_day
+          columns: [product_id, day]
+    columns:
+      - name: volume
+        data_tests:
+          - in_range:
+              name: market_daily_volume_positive
+              min_value: 0
+      - name: low
+        data_tests:
+          - not_null:
+              name: market_daily_low_not_null
+
+  - name: execution_quality_daily
+    description: Execution quality per product, side and UTC day; slippage in bps against the minute's VWAP.
+    data_tests:
+      - unique_combination:
+          name: execution_quality_unique_product_side_day
+          columns: [product_id, side, day]
+    columns:
+      - name: side
+        data_tests:
+          - accepted_values:
+              name: execution_quality_side_valid
+              arguments:
+                values: [buy, sell]
+      - name: worse_than_vwap_share
+        data_tests:
+          - in_range:
+              name: execution_quality_share_is_a_fraction
+              min_value: 0
+              max_value: 1

@@ -47,6 +47,7 @@ coinbase.trades.raw + trading.public.{orders,fills} ──► Flink SQL ──�
 | Write-audit-publish | Gold writes to an `audit` branch; `main` fast-forwards only when blocking checks pass | `lakehouse/dq.py` |
 | Recovery | Gap detection + hourly REST backfill into bronze, absorbed idempotently downstream | `lakehouse/backfill.py` |
 | Reprocessing | Rebuild silver + gold for a date range from bronze in one atomic commit each, republish through DQ | `lakehouse/reprocess.py` |
+| Analytics engineering | dbt marts (daily market, execution quality) built in the pipeline's Spark session from published gold; dbt tests gate them, Iceberg snapshots make them publish as a set | `analytics/`, `lakehouse/marts.py` |
 | Dimensional modeling | Product catalogue as an SCD Type 2 dimension (one `MERGE`), as-of joins from trades | `lakehouse/dim_products.py` |
 | Table maintenance | Compaction, manifest rewrite, snapshot expiry, orphan removal, retention | `lakehouse/maintenance.py` |
 | Data contracts | ODCS v3.2.0 contract per data product: schema, owner, classification, SLAs, quality; CI fails on drift or an unversioned breaking change | `governance/` |
@@ -97,11 +98,13 @@ lakehouse/    Spark jobs (each runnable module is a Dataproc batch entry point) 
                 pipeline           one batch: silver → gold → DQ → publish, for both data products
                 silver, gold, dq, transforms              market data
                 cdc, trading_gold, trading_dq, erasure    trading (CDC) data
+                marts              dbt build of analytics/, published as a set
                 backfill, reprocess, dim_products, maintenance
                 tables, incremental, lineage, secrets, log, cli, local   shared platform code
 flink/        real-time slippage job (Flink SQL), its image, job.sh (start / stop with savepoint)
 dags/         Airflow DAGs; common/lakehouse.py builds every Spark batch spec
 infra/        Terraform: network, Kafka, catalog, storage, IAM, Composer, Cloud Run, trading source, monitoring
+analytics/    dbt project: ephemeral staging over published gold, marts, named tests
 governance/   ODCS data contracts, their checks, the generated catalog (CATALOG.md)
 sql/ops/      runbook queries, tested against real tables
 scripts/      deploy, verify, down, drop_catalog, contract_gate, github_oidc

@@ -16,6 +16,8 @@ The tables and their grain, what each hop guarantees, and why the system is buil
 | `gold.fills_execution` | one fill | joined to its order and the audited bar of its minute; slippage in bps vs VWAP; own WAP branch |
 | `ops.erasure_log` | one erased account | when the raw data went, and the deadline for its physical removal |
 | `ops.dq_results` | one check result per run | full history of data quality |
+| `marts.market_daily` | one product-day | OHLCV and VWAP rolled up from published bars (dbt) |
+| `marts.execution_quality_daily` | one product, side and day | fills, notional, weighted and percentile slippage; no account ids (dbt) |
 
 Query from BigQuery (catalog name = warehouse bucket name):
 
@@ -63,4 +65,12 @@ SELECT * FROM `PROJECT.PROJECT-lake-warehouse.gold.ohlcv_1m` ORDER BY minute DES
   stayed in the output. Postgres's default delete event carries only the primary key, so the join, keyed by
   `order_id`, could not find the row to retract. Accounts keep the default, so cleartext email never rides in a
   delete event.
+- **dbt runs inside the Spark job, not against a warehouse:** the `session` method executes dbt's SQL in the
+  job's own Spark session, so marts live in the same Iceberg catalog with the same IAM, and CI tests them against
+  the same local lake as everything else. Staging is ephemeral (CTEs) because neither Iceberg catalog here has views.
+- **Marts publish as a set:** dbt replaces a table before testing it, so a failing test would otherwise leave a bad
+  mart live. `lakehouse/marts.py` records every mart's snapshot first and, if any model or test fails, puts all of
+  them back (or drops them after a failed first build). The tests include a mutation check of that restore.
+- **Marts read `main` only:** a plain read of a gold table is its published branch, so data still on `audit`
+  cannot reach an analyst. A test writes to the audit branch and checks the mart never sees it.
 - **Validation at the edge, quarantine downstream:** the ingester rejects contract breaks with a reason (DLQ), and silver re-validates because bronze also accepts REST backfills.

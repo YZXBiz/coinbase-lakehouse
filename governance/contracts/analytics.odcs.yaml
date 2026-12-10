@@ -1,0 +1,203 @@
+# Data contract (Open Data Contract Standard v3.2.0). The source of truth for these tables:
+# CI fails if a table drifts from it or a change breaks it without a major version bump.
+apiVersion: v3.2.0
+kind: DataContract
+id: coinbase-lakehouse-analytics
+name: Analyst marts
+version: 1.0.0
+status: active
+domain: analytics
+dataProduct: analytics
+description:
+  purpose: Daily market and execution-quality marts for analysts, built by dbt from published gold tables.
+  usage: Read directly; each run publishes all marts or none (Iceberg snapshots restore a failed set).
+  limitations: Rebuilt in full each run; days follow UTC.
+team:
+  name: analytics-engineering
+  members:
+  - username: YZXBiz
+    role: owner
+schema:
+- name: market_daily
+  physicalName: marts.market_daily
+  logicalType: object
+  description: Daily OHLCV and VWAP per product, rolled up from the audited 1-minute bars.
+  dataGranularityDescription: One product on one UTC day.
+  tags:
+  - layer:marts
+  properties:
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: false
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: public
+  - name: day
+    physicalType: date
+    logicalType: date
+    required: false
+    primaryKey: true
+    primaryKeyPosition: 2
+    classification: public
+    description: UTC day
+  - name: open
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: public
+  - name: high
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: public
+  - name: low
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: public
+  - name: close
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: public
+  - name: volume
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: public
+  - name: vwap
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: public
+    description: volume-weighted over the day's bars
+  - name: trade_count
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: public
+  - name: active_minutes
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: public
+    description: minutes with at least one trade
+  quality:
+  - name: market_daily_unique_product_day
+    type: custom
+    engine: dbt
+    implementation: market_daily_unique_product_day
+    severity: error
+    dimension: uniqueness
+    description: one row per product and day
+  - name: market_daily_volume_positive
+    type: custom
+    engine: dbt
+    implementation: market_daily_volume_positive
+    severity: error
+    dimension: conformity
+    description: volume is never negative
+  - name: market_daily_low_not_null
+    type: custom
+    engine: dbt
+    implementation: market_daily_low_not_null
+    severity: error
+    dimension: completeness
+    description: every day has a low
+- name: execution_quality_daily
+  physicalName: marts.execution_quality_daily
+  logicalType: object
+  description: 'Execution quality of the trading desk per product, side and day. Aggregated: no account ids.'
+  dataGranularityDescription: One product, side and UTC day.
+  tags:
+  - layer:marts
+  properties:
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: false
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: internal
+  - name: side
+    physicalType: string
+    logicalType: string
+    required: false
+    primaryKey: true
+    primaryKeyPosition: 2
+    classification: internal
+    description: buy or sell
+  - name: day
+    physicalType: date
+    logicalType: date
+    required: false
+    primaryKey: true
+    primaryKeyPosition: 3
+    classification: internal
+    description: UTC day
+  - name: fills
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: internal
+  - name: notional
+    physicalType: decimal(38,10)
+    logicalType: number
+    required: false
+    classification: internal
+  - name: fees
+    physicalType: decimal(38,10)
+    logicalType: number
+    required: false
+    classification: internal
+  - name: fills_with_bar
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: internal
+    description: fills whose minute had trades; only these enter the slippage statistics
+  - name: slippage_bps_weighted
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+    description: notional-weighted; positive = worse than VWAP for the trader
+  - name: slippage_bps_p50
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+  - name: slippage_bps_p95
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+  - name: worse_than_vwap_share
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+    description: fraction of fills with a bar that executed worse than VWAP
+  quality:
+  - name: execution_quality_unique_product_side_day
+    type: custom
+    engine: dbt
+    implementation: execution_quality_unique_product_side_day
+    severity: error
+    dimension: uniqueness
+    description: one row per product, side and day
+  - name: execution_quality_side_valid
+    type: custom
+    engine: dbt
+    implementation: execution_quality_side_valid
+    severity: error
+    dimension: conformity
+    description: side is buy or sell
+  - name: execution_quality_share_is_a_fraction
+    type: custom
+    engine: dbt
+    implementation: execution_quality_share_is_a_fraction
+    severity: error
+    dimension: conformity
+    description: worse_than_vwap_share is within [0, 1]

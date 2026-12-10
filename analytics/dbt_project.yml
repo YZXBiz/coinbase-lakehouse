@@ -1,0 +1,18 @@
+# Analyst marts over the published (main) gold tables, built by lakehouse/marts.py inside the pipeline's Spark
+# session: no warehouse of its own, the same Iceberg catalog, and dbt's tests gate the marts as a set.
+name: lakehouse_analytics
+version: "1.0"
+profile: lakehouse
+config-version: 2
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  lakehouse_analytics:
+    staging:
+      # The Iceberg catalogs here have no views: staging is inlined into each mart as a CTE.
+      +materialized: ephemeral
+    marts:
+      +materialized: table
+      +file_format: iceberg
+      +schema: marts

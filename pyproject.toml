@@ -32,9 +32,13 @@ trading = [
     "psycopg[binary]>=3.3.10",
     "requests>=2.32",
 ]
+analytics = [
+    "dbt-core>=1.12",
+    "dbt-spark[session]>=1.11",
+]
 
 [tool.uv]
-default-groups = ["ingest", "spark", "airflow", "dev", "trading"]
+default-groups = ["ingest", "spark", "airflow", "dev", "trading", "analytics"]
 package = false
 
 [tool.ruff]

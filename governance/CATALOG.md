@@ -8,6 +8,8 @@ Generated from `governance/contracts/` by `make catalog`; do not edit by hand.
 | `bronze.trades_raw` | market-data v1.0.0 | YZXBiz | internal | One Kafka record or backfilled REST trade. | Every Coinbase trade message exactly as received from Kafka or the REST backfill. Replay source for silver. |
 | `gold.fills_execution` | trading v1.0.0 | YZXBiz | confidential | One fill. | Execution quality per fill: joined to its order and the audited bar of its minute. Readers see main, which only moves after the trading audit passes. |
 | `gold.ohlcv_1m` | market-data v1.0.0 | YZXBiz | internal | One product-minute. | One-minute OHLCV bars per product. Readers see main, which only moves after the bars pass DQ. |
+| `marts.execution_quality_daily` | analytics v1.0.0 | YZXBiz | internal | One product, side and UTC day. | Execution quality of the trading desk per product, side and day. Aggregated: no account ids. |
+| `marts.market_daily` | analytics v1.0.0 | YZXBiz | public | One product on one UTC day. | Daily OHLCV and VWAP per product, rolled up from the audited 1-minute bars. |
 | `ops.dq_results` | operations v1.1.0 | YZXBiz | internal | One check in one run. | Every data quality check result, every run. |
 | `ops.erasure_log` | trading v1.0.0 | YZXBiz | confidential | One erased account. | Audit trail of right-to-erasure requests. |
 | `ops.lineage_events` | operations v1.1.0 | YZXBiz | internal | One OpenLineage run event. | Which job run read and wrote which datasets: lineage reported by the jobs themselves. |

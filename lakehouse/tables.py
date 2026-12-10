@@ -60,6 +60,11 @@ class Tables:
     def dim_products(self) -> str:
         return f"{self.catalog}.silver.dim_products"
 
+    @property
+    def marts(self) -> tuple[str, ...]:
+        """Built by dbt (analytics/), not created here."""
+        return (f"{self.catalog}.marts.market_daily", f"{self.catalog}.marts.execution_quality_daily")
+
     def short(self, table: str) -> str:
         """Name without the catalog, as Iceberg procedures expect it."""
         return table.removeprefix(f"{self.catalog}.")
@@ -67,6 +72,9 @@ class Tables:
 
 # Shared by every table: v2 format, zstd Parquet, and merge-on-read off (copy-on-write keeps reads
 # simple for BigQuery). Metadata files are cleaned up as commits accumulate.
+# Every namespace in the lake; marts holds dbt's output.
+NAMESPACES = ("bronze", "silver", "gold", "ops", "marts")
+
 COMMON_PROPERTIES = """
     'format-version' = '2',
     'write.parquet.compression-codec' = 'zstd',
@@ -77,7 +85,7 @@ COMMON_PROPERTIES = """
 
 
 def ensure_tables(spark: SparkSession, t: Tables) -> None:
-    for namespace in ("bronze", "silver", "gold", "ops"):
+    for namespace in NAMESPACES:
         spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {t.catalog}.{namespace}")
 
     spark.sql(f"""

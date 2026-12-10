@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: gold
+    description: Published gold tables. A plain read is the `main` branch, which moves only when DQ passes.
+    schema: gold
+    tables:
+      - name: ohlcv_1m
+      - name: fills_execution

@@ -1,0 +1,11 @@
+# The "session" method runs dbt's SQL in the Spark session that is already running (lakehouse/marts.py), so it
+# needs no host or credentials: the catalog, IAM and Iceberg configuration are the job's own.
+lakehouse:
+  target: pipeline
+  outputs:
+    pipeline:
+      type: spark
+      method: session
+      host: NA
+      schema: marts
+      threads: 1

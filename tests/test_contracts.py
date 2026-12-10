@@ -6,16 +6,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pyspark.sql import SparkSession
 
 from governance import contracts
-from governance.contracts import Classification, Column, ColumnSpec, ContractError
-from lakehouse import cdc
-from lakehouse.tables import Tables
+from governance.contracts import Classification, Column, ColumnSpec, ContractError, Engine
+from lakehouse import cdc, marts
+from lakehouse.tables import NAMESPACES, Tables
 
 Lake = tuple[SparkSession, Tables, str]
 CONTRACTS = contracts.load()
 LAKEHOUSE = Path(__file__).parent.parent / "lakehouse"
+ANALYTICS = Path(__file__).parent.parent / "analytics" / "models"
 
 
 def raw(name: str) -> dict[str, Any]:
@@ -23,7 +25,12 @@ def raw(name: str) -> dict[str, Any]:
 
 
 def test_every_contract_is_valid_odcs():
-    assert set(CONTRACTS) == {"market-data.odcs.yaml", "trading.odcs.yaml", "operations.odcs.yaml"}
+    assert set(CONTRACTS) == {
+        "market-data.odcs.yaml",
+        "trading.odcs.yaml",
+        "operations.odcs.yaml",
+        "analytics.odcs.yaml",
+    }
     for name in CONTRACTS:
         assert contracts.odcs_errors(raw(name)) == [], name
 
@@ -48,13 +55,10 @@ def test_invalid_contracts_are_refused_at_load():
 
 @pytest.mark.spark
 def test_every_table_matches_exactly_one_contract(lake: Lake):
-    spark, _, _ = lake
+    spark, t, _ = lake
+    marts.build(spark, t)  # dbt's output is checked against its contract like every other table
     described = contracts.tables(CONTRACTS)
-    tables = {
-        f"{ns}.{r['tableName']}"
-        for ns in ("bronze", "silver", "gold", "ops")
-        for r in spark.sql(f"SHOW TABLES IN lake.{ns}").collect()
-    }
+    tables = {f"{ns}.{r['tableName']}" for ns in NAMESPACES for r in spark.sql(f"SHOW TABLES IN lake.{ns}").collect()}
     assert tables == set(described)  # no table without a contract, no contract for a table that is gone
     problems = []
     for name, (_, spec) in described.items():
@@ -96,7 +100,19 @@ def test_every_promised_quality_check_exists():
     reconciled = {
         f"cdc_{s.source_table}_{kind}" for s in cdc.TABLES for kind in ("missing_or_stale", "deleted_at_source")
     }
-    assert set(contracts.quality_checks(CONTRACTS)) - (literal | reconciled) == set()
+    assert set(contracts.quality_checks(CONTRACTS, Engine.LAKEHOUSE_DQ)) - (literal | reconciled) == set()
+
+    dbt_tests = {
+        test[kind]["name"]
+        for path in ANALYTICS.rglob("*.yml")
+        for model in (yaml.safe_load(path.read_text()) or {}).get("models", [])
+        for test in [
+            *model.get("data_tests", []),
+            *(t for c in model.get("columns", []) for t in c.get("data_tests", [])),
+        ]
+        for kind in test
+    }
+    assert set(contracts.quality_checks(CONTRACTS, Engine.DBT)) - dbt_tests == set()
 
 
 def test_breaking_changes_need_a_major_version():

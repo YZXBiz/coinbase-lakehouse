@@ -45,6 +45,7 @@ class Layer(StrEnum):
     SILVER = "silver"
     GOLD = "gold"
     OPS = "ops"
+    MARTS = "marts"
 
 
 # Restricted data lives only in raw landing tables, which the pipeline alone reads; downstream gets tokens or nothing.
@@ -79,6 +80,19 @@ class ColumnSpec:
     classification: Classification
 
 
+class Engine(StrEnum):
+    """What enforces a quality check: the pipeline's own DQ code, or a dbt test in analytics/."""
+
+    LAKEHOUSE_DQ = "lakehouse-dq"
+    DBT = "dbt"
+
+
+@dataclass(frozen=True, slots=True)
+class QualityCheck:
+    engine: Engine
+    name: str  # the check's name in its engine: a CheckResult name, or a dbt test's explicit name
+
+
 @dataclass(frozen=True, slots=True)
 class TableSpec:
     name: str
@@ -87,7 +101,7 @@ class TableSpec:
     description: str
     granularity: str
     columns: tuple[ColumnSpec, ...]
-    quality_checks: tuple[str, ...]  # DQ check names that enforce the contract
+    quality_checks: tuple[QualityCheck, ...]
 
     @property
     def sensitivity(self) -> Classification:
@@ -144,6 +158,13 @@ def _column(table: str, p: Mapping[str, Any]) -> ColumnSpec:
     return ColumnSpec(p["name"], p["physicalType"], bool(p.get("required", False)), Classification(cls))
 
 
+def _quality(table: str, q: Mapping[str, Any]) -> QualityCheck:
+    engine = q.get("engine")
+    if engine not in Engine:
+        raise ContractError(f"{table}: quality engine {engine!r} is not one of {[e.value for e in Engine]}")
+    return QualityCheck(Engine(engine), q["implementation"])
+
+
 def parse(document: Mapping[str, Any]) -> Contract:
     """The only door from YAML into the typed model: ODCS-valid and complete, or ContractError."""
     if errors := odcs_errors(document):
@@ -156,7 +177,7 @@ def parse(document: Mapping[str, Any]) -> Contract:
             description=obj["description"],
             granularity=obj["dataGranularityDescription"],
             columns=tuple(_column(obj["physicalName"], p) for p in obj["properties"]),
-            quality_checks=tuple(q["implementation"] for q in obj.get("quality", [])),
+            quality_checks=tuple(_quality(obj["physicalName"], q) for q in obj.get("quality", [])),
         )
         for obj in document.get("schema", [])
     )
@@ -248,9 +269,14 @@ def version_problem(old: Contract, new: Contract) -> str | None:
     return None
 
 
-def quality_checks(contracts: Mapping[str, Contract]) -> dict[str, str]:
-    """Every DQ check a contract promises, with its table."""
-    return {check: name for name, (_, spec) in tables(contracts).items() for check in spec.quality_checks}
+def quality_checks(contracts: Mapping[str, Contract], engine: Engine) -> dict[str, str]:
+    """Every check of one engine that a contract promises, with its table."""
+    return {
+        check.name: name
+        for name, (_, spec) in tables(contracts).items()
+        for check in spec.quality_checks
+        if check.engine is engine
+    }
 
 
 def render_catalog(contracts: Mapping[str, Contract]) -> str:

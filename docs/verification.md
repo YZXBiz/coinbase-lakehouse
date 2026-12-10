@@ -24,19 +24,23 @@ to GCP and run on live Coinbase data, last on 2026-12-10. CI runs the first two 
 | Contracts: ODCS validity, drift, breaking-change gate | ✓ | | n/a (CI) |
 | Lineage to `ops.lineage_events` and Dataplex | ✓ | | ✓ (`fills_execution` → 3 inputs) |
 | Flink real-time slippage, savepoint restart | | ✓ | |
+| dbt marts, all-or-nothing publish | ✓ | | |
 | Alerts | | | defined, never seen firing |
 | Teardown leaves nothing billable | | | ✓ (`make down` lists leftovers) |
 
 Tests that were checked against a mutation they must catch: the Flink e2e test (no source idle timeout leaves every
 bar empty; resuming without the savepoint re-emits every row; Postgres's default replica identity leaves a deleted
-fill in the output), the expiry test (`availableNow` in place of `once` fails), and the erasure test (keeping 20
-snapshots of personal data instead of 1 fails `erasure_overdue`).
+fill in the output), the expiry test (`availableNow` in place of `once` fails), the marts tests (without the
+restore, a failed dbt test leaves the bad set live), and the erasure test (keeping 20 snapshots of personal data
+instead of 1 fails `erasure_overdue`).
 
 ## Known limits
 
 - **Flink is not deployed to GCP.** It would need a Flink cluster on GKE or Dataproc. Its output is a Kafka topic,
   outside the contract model, so it has no ODCS contract or lineage events. A fill whose order or bar arrives more
   than 2 hours late (the state TTL) stays unjoined in the stream; the batch still covers it.
+- **dbt marts are not deployed:** the serverless Spark runtime has no dbt, so the marts job needs a custom
+  Dataproc container image (and the `analytics/` files shipped with the release) before a DAG can run it.
 - **The cloud CDC run submitted batches directly**, with the DAGs' own spec builder, not through Composer. The DAG
   wiring is proven by unit tests (`tests/test_dags.py`).
 - **Runtime versions differ:** local Spark 4.1 + Iceberg 1.12; the serverless 4.0 runtime is Google's Spark 4.2
