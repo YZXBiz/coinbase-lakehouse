@@ -117,6 +117,13 @@ Found in live runs, not by tests:
 - **The ingester's `published` count measured the wrong thing**, found in review of the ingester's failure path: it
   counted trades handed to the Kafka client, which buffers while the broker is unreachable, so the
   silent-ingester alert could not fire. It now counts acknowledged deliveries only.
+- **The first CI deploys uploaded the runner's credentials file to Cloud Build.** `google-github-actions/auth`
+  writes `gha-creds-*.json` into the checkout, and `gcloud builds submit .` sends everything `.gcloudignore`
+  does not exclude. Found because every CI release was named `-dirty`. With keyless auth the file holds a
+  token that dies with the job, not a key, and the image was clean (the Dockerfile copies only `ingest/`).
+  The two archives were deleted, both ignore files now exclude the pattern, and `deploy.sh` prints what
+  makes a release dirty. The same runs showed two plan problems, both fixed: no linux hashes in the
+  provider lock file, and permanent dashboard drift.
 - **Teardown is not one command's worth of guarantees:** the catalog refuses deletion while Spark-created
   tables exist (`scripts/drop_catalog.py` empties it), and Cloud Run's VPC egress holds a subnet IP for a while
   after the service is gone, so `make down` retries and exits non-zero if anything survives.

@@ -10,3 +10,5 @@ derby.log
 infra/.terraform/
 *.tfplan
 *.tfstate*
+# google-github-actions/auth writes short-lived credentials into the workspace; never commit or upload them
+gha-creds-*.json
