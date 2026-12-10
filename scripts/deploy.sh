@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Ship the Spark code and DAGs. Code is immutable per release (gs://<ops>/code/<release>/); DAGs pick up the
+# new release through the code/RELEASE pointer, so a rollback is re-pointing it at an older release.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+tf() { terraform -chdir=infra output -raw "$1"; }
+OPS=$(terraform -chdir=infra output -json runtime_config | python3 -c "import sys, json; print(json.load(sys.stdin)['ops_bucket'])")
+DAGS=$(tf composer_dag_prefix)
+RELEASE="$(git rev-parse --short HEAD 2>/dev/null || echo nogit)-$(date -u +%Y%m%d%H%M%S)"
+if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then RELEASE="$RELEASE-dirty"; fi
+
+rm -rf dist && mkdir -p dist
+zip -qr dist/lakehouse.zip lakehouse -x '*__pycache__*'
+gcloud storage cp --quiet dist/lakehouse.zip "gs://$OPS/code/$RELEASE/lakehouse.zip"
+gcloud storage cp --quiet lakehouse/*.py "gs://$OPS/code/$RELEASE/jobs/"
+echo "$RELEASE" | gcloud storage cp --quiet - "gs://$OPS/code/RELEASE"
+
+# Copy, never mirror: Composer keeps its own airflow_monitoring.py in the same folder.
+gcloud storage cp --quiet dags/*.py dags/.airflowignore "$DAGS/"
+gcloud storage cp --quiet dags/common/*.py "$DAGS/common/"
+echo "deployed release $RELEASE"

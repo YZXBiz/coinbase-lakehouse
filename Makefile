@@ -1,0 +1,78 @@
+PROJECT ?= $(shell gcloud config get-value project 2>/dev/null)
+REGION  := us-central1
+STATE   := $(PROJECT)-lake-tfstate
+TF      := terraform -chdir=infra
+TFVARS  := -var project_id=$(PROJECT)
+IMAGE_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/ingester
+
+.PHONY: help ci lint typecheck test test-fast tf-check bootstrap plan infra image ingester deploy up verify down logs-ingester logs-spark
+
+help:          ## list targets
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+
+# ---------- quality gates (same commands CI runs) ----------
+ci: lint typecheck tf-check test   ## everything CI runs
+
+lint:          ## ruff lint + format check
+	uv run ruff check .
+	uv run ruff format --check .
+
+typecheck:     ## ty, every rule an error
+	uv run ty check
+
+test:          ## all tests, including local Spark + Iceberg
+	AIRFLOW_HOME=$$(mktemp -d) AIRFLOW__CORE__LOAD_EXAMPLES=False uv run pytest -q
+
+test-fast:     ## unit tests only (no Spark)
+	AIRFLOW_HOME=$$(mktemp -d) AIRFLOW__CORE__LOAD_EXAMPLES=False uv run pytest -q -m "not spark"
+
+tf-check:      ## terraform fmt + validate (in a throwaway copy, so the real backend setup is never touched)
+	terraform -chdir=infra fmt -check -recursive
+	@tmp=$$(mktemp -d) && cp infra/*.tf infra/.terraform.lock.hcl $$tmp/ && \
+	  terraform -chdir=$$tmp init -backend=false -input=false >/dev/null && terraform -chdir=$$tmp validate
+
+# ---------- deployment ----------
+bootstrap:     ## create the Terraform state bucket (once per project)
+	gcloud storage buckets describe gs://$(STATE) >/dev/null 2>&1 || \
+	  gcloud storage buckets create gs://$(STATE) --location=$(REGION) --uniform-bucket-level-access --public-access-prevention
+	gcloud storage buckets update gs://$(STATE) --versioning
+	$(TF) init -input=false -reconfigure -backend-config="bucket=$(STATE)"
+
+# Keeps the running ingester: the image just built (.image), else the one deployed now (a CI runner has no
+# .image). Without either, apply would delete the Cloud Run service. Empty only on a first-ever deploy.
+CURRENT_IMAGE = $(shell cat .image 2>/dev/null || gcloud run services describe lake-ingester --region $(REGION) \
+  --project $(PROJECT) --format='value(spec.template.spec.containers[0].image)' 2>/dev/null)
+IMAGE_VAR = $(if $(CURRENT_IMAGE),-var ingester_image=$(CURRENT_IMAGE))
+
+plan:          ## terraform plan against the live state (read-only)
+	$(TF) init -input=false -reconfigure -backend-config="bucket=$(STATE)" >/dev/null
+	$(TF) plan -input=false -no-color $(TFVARS) $(IMAGE_VAR)
+
+infra:         ## everything but a first-time ingester (Kafka and Composer take ~25 min each, in parallel)
+	$(TF) apply -input=false -auto-approve $(TFVARS) $(IMAGE_VAR)
+
+image:         ## build the ingester image with Cloud Build; writes the tag to .image
+	$(eval TAG := $(shell git rev-parse --short HEAD 2>/dev/null || echo nogit)-$(shell date -u +%Y%m%d%H%M%S))
+	gcloud builds submit --region=$(REGION) --config ingest/cloudbuild.yaml --substitutions=_IMAGE=$(IMAGE_REPO):$(TAG) .
+	echo $(IMAGE_REPO):$(TAG) > .image
+
+ingester:      ## deploy the Cloud Run ingester with the image in .image
+	$(TF) apply -input=false -auto-approve $(TFVARS) -var ingester_image=$$(cat .image)
+
+deploy:        ## upload Spark code + DAGs as a new immutable release
+	./scripts/deploy.sh
+
+up: bootstrap infra image ingester deploy   ## full replay from nothing
+	@echo "Up. Airflow: $$($(TF) output -raw airflow_uri)  — data appears within ~15 min; run 'make verify'."
+
+verify:        ## end-to-end check through BigQuery
+	./scripts/verify.sh
+
+down:          ## destroy everything and list leftovers
+	PROJECT=$(PROJECT) ./scripts/down.sh
+
+logs-ingester: ## recent ingester logs
+	gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="lake-ingester"' --limit=30 --freshness=30m --format='value(timestamp,severity,jsonPayload.event,jsonPayload)'
+
+logs-spark:    ## recent structured logs from Spark jobs
+	gcloud logging read 'resource.type="cloud_dataproc_batch" AND jsonPayload.message:"\"event\""' --limit=30 --freshness=1h --format='value(timestamp,resource.labels.batch_id,jsonPayload.message)'

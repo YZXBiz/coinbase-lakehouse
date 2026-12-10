@@ -1,0 +1,67 @@
+# Delivery: plan on pull requests that touch infra; ship only when started by hand.
+# Shipping brings up an always-on stack (Kafka, Composer, a streaming Spark job, ~$1.5-2/hour), so a push
+# must never start one by accident. In a real team, `push: branches: [main]` goes back here.
+# Auth is keyless (Workload Identity Federation); see README "CI/CD setup" for the one-time GCP side.
+name: deploy
+
+on:
+  pull_request:
+    paths: ["infra/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy # never two applies against the same state at once
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # mint the OIDC token Google exchanges for short-lived credentials
+  pull-requests: write
+
+env:
+  PROJECT: ${{ vars.GCP_PROJECT_ID }}
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false # the wrapper rewrites stdout; plan.txt must be the plain plan
+      - name: terraform plan
+        shell: bash # explicit shell turns on pipefail, so a failed plan fails the job instead of hiding behind tee
+        run: make plan PROJECT=$PROJECT | tee plan.txt
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const plan = require('fs').readFileSync('plan.txt', 'utf8').slice(-60000);
+            await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number,
+              body: "### terraform plan\n```\n" + plan + "\n```" });
+
+  ship:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production # add required reviewers on this environment for a manual gate
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false # deploy.sh reads `terraform output -raw`; the wrapper adds lines to stdout
+      - run: make bootstrap PROJECT=$PROJECT
+      - run: make infra PROJECT=$PROJECT
+      - run: make image PROJECT=$PROJECT
+      - run: make ingester PROJECT=$PROJECT
+      - run: make deploy PROJECT=$PROJECT

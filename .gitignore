@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+dist/
+spark-warehouse/
+metastore_db/
+derby.log
+.image
+infra/.terraform/
+*.tfplan
+*.tfstate*

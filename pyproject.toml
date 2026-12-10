@@ -1,0 +1,66 @@
+[project]
+name = "coinbase-lakehouse"
+version = "0.1.0"
+description = "Streaming lakehouse on GCP: Coinbase trades -> Kafka -> Spark -> Iceberg, orchestrated by Airflow"
+requires-python = ">=3.13,<3.14"
+# Runtime dependencies of the ingester container. Spark jobs use only pyspark (provided by the runtime) and the stdlib.
+dependencies = []
+
+[dependency-groups]
+ingest = [
+    "confluent-kafka>=2.12",
+    "google-auth>=2.40",
+    "requests>=2.32",
+    "websockets>=15",
+]
+spark = [
+    "pyspark==4.1.4",
+]
+airflow = [
+    "apache-airflow==3.3.1",
+    "apache-airflow-providers-google>=23.1.0",
+]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "ty>=1.3.0",
+]
+
+[tool.uv]
+default-groups = ["ingest", "spark", "airflow", "dev"]
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "S", "DTZ", "PT"]
+ignore = [
+    "PLR2004", "S101", "PLR0913", "S104",
+    # Deliberate: DAG files import heavy libraries inside tasks so the scheduler parses them fast,
+    # and tests import Spark/Airflow lazily so unit tests run without them.
+    "PLC0415",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "PLR"]
+"lakehouse/**" = ["S608"]  # SQL is built from our own table names, never from user input
+
+[tool.ty.environment]
+python-version = "3.13"
+extra-paths = ["dags"]  # Composer puts the dags folder on sys.path
+
+[tool.ty.src]
+include = ["ingest", "lakehouse", "dags", "tests", "scripts"]
+
+[tool.ty.analysis]
+respect-type-ignore-comments = false  # one suppression syntax: `# ty: ignore[rule]`
+
+[tool.ty.rules]
+all = "error"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+addopts = "-ra"
+markers = ["spark: needs a local Spark + Iceberg session (slow, downloads jars on first run)"]

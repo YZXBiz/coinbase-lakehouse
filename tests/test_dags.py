@@ -1,0 +1,80 @@
+"""DAG integrity: every DAG parses, has the expected shape, and builds valid Spark batch specs."""
+
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+DAGS = Path(__file__).parent.parent / "dags"
+sys.path.insert(0, str(DAGS))  # Composer puts the dags folder on sys.path; mirror that for `common`
+
+from common.lakehouse import batch_id, batch_spec, kafka_properties  # noqa: E402
+
+CFG = {
+    "project_id": "p",
+    "region": "us-central1",
+    "warehouse": "gs://p-lake-warehouse",
+    "ops_bucket": "p-lake-ops",
+    "subnet": "projects/p/regions/us-central1/subnetworks/lake-subnet",
+    "spark_service_account": "lake-spark@p.iam.gserviceaccount.com",
+    "spark_runtime_version": "4.0",
+}
+
+
+@pytest.fixture(scope="module")
+def dagbag():
+    from airflow.dag_processing.dagbag import DagBag
+
+    return DagBag(dag_folder=str(DAGS))
+
+
+def test_all_dags_import_cleanly(dagbag):
+    assert dagbag.import_errors == {}
+    assert set(dagbag.dag_ids) == {
+        "lakehouse_stream_supervisor",
+        "lakehouse_incremental",
+        "lakehouse_maintenance",
+        "lakehouse_backfill",
+        "lakehouse_dim_products",
+        "lakehouse_reprocess",
+    }
+
+
+def test_incremental_dag_never_overlaps(dagbag):
+    dag = dagbag.dags["lakehouse_incremental"]
+    assert dag.max_active_runs == 1
+    assert not dag.catchup
+
+
+def test_batch_spec_points_at_released_code_and_catalog():
+    spec = batch_spec(CFG, "abc123", "pipeline", ["--window-hours", "3"], ttl_seconds=600)
+    assert spec["pyspark_batch"]["main_python_file_uri"] == "gs://p-lake-ops/code/abc123/jobs/pipeline.py"
+    assert spec["pyspark_batch"]["args"][:4] == [
+        "--catalog",
+        "lake",
+        "--checkpoint-root",
+        "gs://p-lake-ops/checkpoints",
+    ]
+    props = spec["runtime_config"]["properties"]
+    assert props["spark.sql.catalog.lake.warehouse"] == CFG["warehouse"]
+    assert props["spark.sql.catalog.lake.cache-enabled"] == "false"
+    assert props["dataproc.tier"] == "standard"
+    assert spec["environment_config"]["execution_config"]["ttl"] == {"seconds": 600}
+    assert spec["labels"]["job"] == "pipeline"
+
+
+def test_stream_spec_carries_kafka_packages():
+    spec = batch_spec(CFG, "r", "stream_bronze", [], ttl_seconds=3600, extra_properties=kafka_properties())
+    props = spec["runtime_config"]["properties"]
+    assert "spark-sql-kafka" in props["spark.jars.packages"]
+    assert "io.confluent:kafka-schema-registry-client" in props["spark.jars.excludes"]
+
+
+def test_batch_ids_are_valid_and_unique():
+    now = datetime(2026, 12, 10, 7, 30, tzinfo=UTC)
+    a, b = batch_id("stream_bronze", now), batch_id("stream_bronze", now)
+    assert a != b
+    assert a.startswith("stream-bronze-20261210-073000-")
+    assert len(a) <= 63
+    assert a == a.lower()

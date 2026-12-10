@@ -1,0 +1,44 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-java@v5 # local Spark + Iceberg tests need a JVM
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: uv sync --frozen
+      - name: lint
+        run: make lint
+      - name: types
+        run: make typecheck
+      - name: tests (unit, DAG integrity, Spark + Iceberg end-to-end)
+        run: make test
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+      - run: make tf-check
+
+  ingester-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: image builds
+        run: docker build -f ingest/Dockerfile -t ingester:ci .
