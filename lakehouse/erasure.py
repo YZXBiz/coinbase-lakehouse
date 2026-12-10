@@ -8,7 +8,7 @@ Where an account's PII can live, and how each copy goes:
   snapshots older than the retention window, keeping no spare ones on these two tables, and expiry deletes the
   files only those snapshots referenced: physically erased within RETENTION, however quiet the table.
 - Kafka: the CDC topics are compacted. After the delete's tombstone, the key's older values become eligible for
-  removal within max.compaction.lag.ms (connect/trading-postgres.json), but only from closed segments: a
+  removal within max.compaction.lag.ms (trading/debezium.json), but only from closed segments: a
   partition that receives no new writes never rolls its active segment. A replay inside that window re-lands
   the events in bronze, so every run purges all deleted accounts, not only new ones.
 

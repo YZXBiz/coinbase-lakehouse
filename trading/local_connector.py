@@ -14,7 +14,7 @@ from trading.simulator import apply_schema
 
 LOCAL_DATABASE_URL = "postgresql://trading:local-dev-only@localhost:15432/trading"  # compose.yaml's dev-only stack
 CONNECT_URL = "http://localhost:8083"
-CONFIG = Path(__file__).parent.parent / "connect" / "trading-postgres.json"
+CONFIG = Path(__file__).parent / "debezium.json"
 
 
 def local_config() -> dict[str, str]:

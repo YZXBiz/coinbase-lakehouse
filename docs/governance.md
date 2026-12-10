@@ -20,7 +20,7 @@ tokenization cannot see: personal data typed into a field that should not hold i
 **Lineage.** Dataproc's automatic lineage skips Spark streaming reads, which every incremental job here uses,
 so the jobs declare their inputs and outputs (`lakehouse/lineage.py`) and emit OpenLineage START / COMPLETE /
 FAIL events to `ops.lineage_events` and, in the cloud, to Dataplex through the Data Lineage API.
-`sql/ops/lineage.sql` shows the latest run of every job.
+[`queries/lineage.sql`](queries/lineage.sql) shows the latest run of every job.
 
 **Schema registry: not used, on purpose.** Managed Kafka's registry is in preview and supports Avro and Protobuf,
 not JSON. The market feed is validated at the edge (`ingest/events.py`) and the CDC envelope by the contract

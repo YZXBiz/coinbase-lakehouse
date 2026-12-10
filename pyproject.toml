@@ -42,6 +42,7 @@ default-groups = ["ingest", "spark", "airflow", "dev", "trading", "analytics"]
 package = false
 
 [tool.ruff]
+cache-dir = ".cache/ruff"
 line-length = 120
 target-version = "py313"
 
@@ -72,6 +73,7 @@ respect-type-ignore-comments = false  # one suppression syntax: `# ty: ignore[ru
 all = "error"
 
 [tool.pytest.ini_options]
+cache_dir = ".cache/pytest"
 pythonpath = ["."]
 addopts = "-ra -m 'not e2e'"
 markers = [

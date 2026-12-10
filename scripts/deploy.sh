@@ -14,9 +14,10 @@ if [[ -n "$DIRTY" ]]; then
   printf 'release is dirty; uncommitted files:\n%s\n' "$DIRTY" >&2
 fi
 
-rm -rf dist && mkdir -p dist
-zip -qr dist/lakehouse.zip lakehouse -x '*__pycache__*'
-gcloud storage cp --quiet dist/lakehouse.zip "gs://$OPS/code/$RELEASE/lakehouse.zip"
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
+zip -qr "$build/lakehouse.zip" lakehouse -x '*__pycache__*'
+gcloud storage cp --quiet "$build/lakehouse.zip" "gs://$OPS/code/$RELEASE/lakehouse.zip"
 gcloud storage cp --quiet lakehouse/*.py "gs://$OPS/code/$RELEASE/jobs/"
 echo "$RELEASE" | gcloud storage cp --quiet - "gs://$OPS/code/RELEASE"
 

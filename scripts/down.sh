@@ -61,5 +61,5 @@ if [[ "$destroyed" != true || -n "$left" ]]; then
   exit 1
 fi
 # The images lived in the registry that was just destroyed; a stale tag would break the next `make up`.
-rm -f .image .trading-image
+rm -f .cache/ingester-image .cache/trading-image
 echo "clean"

@@ -1,15 +1,10 @@
+# Local environment, tool caches and build state (image tags): all generated, all in two places.
 .venv/
+.cache/
 __pycache__/
-.pytest_cache/
-.ruff_cache/
-dist/
-spark-warehouse/
-metastore_db/
-derby.log
-.image
+# Terraform
 infra/.terraform/
 *.tfplan
 *.tfstate*
 # google-github-actions/auth writes short-lived credentials into the workspace; never commit or upload them
 gha-creds-*.json
-.trading-image

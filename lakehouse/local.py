@@ -22,6 +22,8 @@ def local_session(warehouse: str, app_name: str = "local", extra_packages: tuple
         .config("spark.sql.catalog.lake", "org.apache.iceberg.spark.SparkCatalog")
         .config("spark.sql.catalog.lake.type", "hadoop")
         .config("spark.sql.catalog.lake.warehouse", warehouse)
+        # Spark's built-in catalog would otherwise create ./spark-warehouse wherever the session starts.
+        .config("spark.sql.warehouse.dir", f"{warehouse}/spark-catalog")
         # Same as production: streaming foreachBatch runs in a cloned session with its own catalog instance,
         # so a cached table in the parent session would serve stale snapshots.
         .config("spark.sql.catalog.lake.cache-enabled", "false")

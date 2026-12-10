@@ -1,4 +1,4 @@
-"""Every runbook query in sql/ops/ must run against real tables, so it works when someone needs it on call."""
+"""Every runbook query in docs/queries/ must run against real tables, so it works when someone needs it on call."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -11,7 +11,7 @@ from lakehouse import dq, gold, lineage, silver
 from lakehouse.tables import Tables
 
 pytestmark = pytest.mark.spark
-SQL = sorted((Path(__file__).parent.parent / "sql" / "ops").glob("*.sql"))
+SQL = sorted((Path(__file__).parent.parent / "docs" / "queries").glob("*.sql"))
 NOW = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
 
 

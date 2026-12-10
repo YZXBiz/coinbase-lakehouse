@@ -222,7 +222,7 @@ resource "google_managed_kafka_connector" "trading" {
   location        = var.region
 
   # One connector definition for compose and the cloud; only how it reaches the database differs.
-  configs = merge(jsondecode(file("${path.module}/../connect/trading-postgres.json")), {
+  configs = merge(jsondecode(file("${path.module}/../trading/debezium.json")), {
     "database.dbname"         = "trading"
     "driver.cloudSqlInstance" = local.trading_c
     "driver.enableIamAuth"    = "true"

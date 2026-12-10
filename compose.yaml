@@ -1,6 +1,6 @@
 # Local CDC stack: the trading database, a single-broker Kafka and a Debezium Connect worker.
 # Profile `flink` adds a Flink session cluster for the real-time path (`make flink-up`).
-# The same connector config (connect/trading-postgres.json) runs on Managed Kafka Connect in GCP.
+# The same connector config (trading/debezium.json) runs on Managed Kafka Connect in GCP.
 # Credentials here are for this throwaway local stack only.
 name: lakehouse-cdc
 

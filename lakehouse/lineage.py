@@ -1,6 +1,6 @@
 """Lineage: every job run says what it read and wrote, as OpenLineage run events.
 
-Events land in ops.lineage_events (queryable lineage next to the data, see sql/ops/lineage.sql) and, in the
+Events land in ops.lineage_events (queryable lineage next to the data, see docs/queries/lineage.sql) and, in the
 cloud, in Dataplex through the Data Lineage API, which accepts OpenLineage directly. Dataproc's automatic lineage
 does not cover Spark streaming reads, and every incremental job here reads that way, so the jobs declare their
 inputs and outputs themselves: one table below, reviewed like code.

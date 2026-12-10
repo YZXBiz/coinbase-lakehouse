@@ -91,8 +91,8 @@ products, a few trades per second); the design does not change at scale, only si
 
 ```
 ingest/       Coinbase websocket → Kafka service: typed contract, DLQ, Cloud Run image
-trading/      paper-trading simulator and its Postgres schema (the CDC source), local connector registration
-connect/      Debezium connector config, shared by compose.yaml and Terraform
+trading/      paper-trading simulator, its Postgres schema (the CDC source), the Debezium connector config
+              (debezium.json, shared by compose.yaml and Terraform)
 lakehouse/    Spark jobs (each runnable module is a Dataproc batch entry point) and their shared code:
                 stream_bronze      Kafka → bronze, market trades and CDC events
                 pipeline           one batch: silver → gold → DQ → publish, for both data products
@@ -106,10 +106,9 @@ dags/         Airflow DAGs; common/lakehouse.py builds every Spark batch spec
 infra/        Terraform: network, Kafka, catalog, storage, IAM, Composer, Cloud Run, trading source, monitoring
 analytics/    dbt project: ephemeral staging over published gold, marts, named tests
 governance/   ODCS data contracts, their checks, the generated catalog (CATALOG.md)
-sql/ops/      runbook queries, tested against real tables
 scripts/      deploy, verify, down, drop_catalog, contract_gate, github_oidc
 tests/        one module per area; Spark tests marked `spark`, Docker tests marked `e2e`
-docs/         architecture, governance, runbook, incidents, verification
+docs/         architecture, governance, runbook (+ queries/, tested against real tables), incidents, verification
 ```
 
 ## Documentation

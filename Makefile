@@ -58,7 +58,7 @@ trading:       ## run the paper-trading service against the local database
 tf-check:      ## terraform fmt + validate (in a throwaway copy, so the real backend setup is never touched)
 	terraform -chdir=infra fmt -check -recursive
 	@tmp=$$(mktemp -d) && mkdir $$tmp/infra && cp infra/*.tf infra/.terraform.lock.hcl $$tmp/infra/ && \
-	  cp -R connect $$tmp/ && \
+	  mkdir $$tmp/trading && cp trading/debezium.json $$tmp/trading/ && \
 	  terraform -chdir=$$tmp/infra init -backend=false -input=false >/dev/null && terraform -chdir=$$tmp/infra validate
 
 # ---------- deployment ----------
@@ -68,11 +68,14 @@ bootstrap:     ## create the Terraform state bucket (once per project)
 	gcloud storage buckets update gs://$(STATE) --versioning
 	$(TF) init -input=false -reconfigure -backend-config="bucket=$(STATE)"
 
-# Keeps the running ingester: the image just built (.image), else the one deployed now (a CI runner has no
-# .image). Without either, apply would delete the Cloud Run service. Empty only on a first-ever deploy.
-CURRENT_IMAGE = $(shell cat .image 2>/dev/null || gcloud run services describe lake-ingester --region $(REGION) \
+# Local state (built image tags) lives in .cache/, with the tool caches.
+IMAGE_FILE := .cache/ingester-image
+TRADING_IMAGE_FILE := .cache/trading-image
+# Keeps the running ingester: the image just built ($(IMAGE_FILE)), else the one deployed now (a CI runner has no
+# image file). Without either, apply would delete the Cloud Run service. Empty only on a first-ever deploy.
+CURRENT_IMAGE = $(shell cat $(IMAGE_FILE) 2>/dev/null || gcloud run services describe lake-ingester --region $(REGION) \
   --project $(PROJECT) --format='value(spec.template.spec.containers[0].image)' 2>/dev/null)
-CURRENT_TRADING_IMAGE = $(shell cat .trading-image 2>/dev/null || gcloud run worker-pools describe lake-trading \
+CURRENT_TRADING_IMAGE = $(shell cat $(TRADING_IMAGE_FILE) 2>/dev/null || gcloud run worker-pools describe lake-trading \
   --region $(REGION) --project $(PROJECT) --format='value(template.containers[0].image)' 2>/dev/null)
 IMAGE_VAR = $(if $(CURRENT_IMAGE),-var ingester_image=$(CURRENT_IMAGE)) \
   $(if $(CURRENT_TRADING_IMAGE),-var trading_image=$(CURRENT_TRADING_IMAGE))
@@ -84,19 +87,19 @@ plan:          ## terraform plan against the live state (read-only)
 infra:         ## everything but a first-time ingester (Kafka and Composer take ~25 min each, in parallel)
 	$(TF) apply -input=false -auto-approve $(TFVARS) $(IMAGE_VAR)
 
-image:         ## build the ingester image with Cloud Build; writes the tag to .image
+image:         ## build the ingester image with Cloud Build; writes the tag to .cache/ingester-image
 	$(eval TAG := $(shell git rev-parse --short HEAD 2>/dev/null || echo nogit)-$(shell date -u +%Y%m%d%H%M%S))
 	gcloud builds submit --region=$(REGION) --config ingest/cloudbuild.yaml --substitutions=_IMAGE=$(IMAGE_REPO):$(TAG) .
-	echo $(IMAGE_REPO):$(TAG) > .image
+	mkdir -p .cache && echo $(IMAGE_REPO):$(TAG) > $(IMAGE_FILE)
 
-ingester:      ## deploy the Cloud Run ingester with the image in .image
-	$(TF) apply -input=false -auto-approve $(TFVARS) $(IMAGE_VAR) -var ingester_image=$$(cat .image)
+ingester:      ## deploy the Cloud Run ingester with the image just built
+	$(TF) apply -input=false -auto-approve $(TFVARS) $(IMAGE_VAR) -var ingester_image=$$(cat $(IMAGE_FILE))
 
-trading-image: ## build the trading simulator image; writes the tag to .trading-image (deployed with CDC=true)
+trading-image: ## build the trading simulator image; writes the tag to .cache/trading-image (deployed with CDC=true)
 	$(eval TAG := $(shell git rev-parse --short HEAD 2>/dev/null || echo nogit)-$(shell date -u +%Y%m%d%H%M%S))
 	gcloud builds submit --region=$(REGION) --config ingest/cloudbuild.yaml \
 	  --substitutions=_IMAGE=$(TRADING_REPO):$(TAG),_DOCKERFILE=trading/Dockerfile .
-	echo $(TRADING_REPO):$(TAG) > .trading-image
+	mkdir -p .cache && echo $(TRADING_REPO):$(TAG) > $(TRADING_IMAGE_FILE)
 
 deploy:        ## upload Spark code + DAGs as a new immutable release
 	./scripts/deploy.sh
