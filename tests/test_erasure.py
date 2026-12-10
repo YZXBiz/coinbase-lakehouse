@@ -1,13 +1,14 @@
 """Right to erasure, proven on disk: after the lifecycle runs, no file anywhere holds the erased person's data."""
 
 import json
+import time
 from itertools import count
 from pathlib import Path
 
 import pytest
 from pyspark.sql import SparkSession
 
-from lakehouse import cdc, erasure
+from lakehouse import cdc, erasure, maintenance, trading_dq
 from lakehouse.tables import Tables
 from tests.test_cdc import KEY, NOW, account, event, token
 
@@ -53,29 +54,41 @@ def test_erasure_removes_every_copy_and_the_stream_keeps_working(lake: Lake):
     assert ADA in everything_on_disk(spark, t)
 
     assert erasure.run(spark, t) == 1
-    assert erasure.run(spark, t) == 0  # idempotent: logged requests are not erased twice
+    assert erasure.run(spark, t) == 0  # logged once
     log = spark.table(t.erasure_log).collect()
     assert [(r["account_id"], r["events_deleted"]) for r in log] == [(1, 4)]
-    current = spark.table(t.bronze_cdc).collect()
-    assert all(json.loads(r["record_key"])["account_id"] == 2 for r in current)  # logically gone, Grace intact
+    assert accounts_in_bronze(spark, t) == {2}  # logically gone, Grace intact
 
-    # The stream keeps appending and the pipeline keeps consuming, so the reader's position moves past the erasure.
-    # (A delete snapshot alone does not move it: the reader skips it without committing a new position.)
-    land(spark, t, [(2, event("u", 125, account(2, GRACE, country="SG")))])
+    # A Kafka replay before compaction re-lands Ada's events: silver ignores them (older LSN), erasure purges them.
+    land(spark, t, [(1, event("u", 110, account(1, ADA, country="FR")))])
     cdc.run(spark, t, checkpoints, KEY)
-    # Then what the daily maintenance does. Expiry itself deletes the files only expired snapshots referenced
-    # (orphan removal is for files of commits that never completed).
-    for table in (t.bronze_cdc, cdc.target_name(t, cdc.ACCOUNTS)):
-        name = t.short(table)
-        spark.sql(f"CALL lake.system.expire_snapshots(table => '{name}', older_than => now(), retain_last => 1)")
+    assert erasure.run(spark, t) == 0
+    assert accounts_in_bronze(spark, t) == {2}
 
+    # Past the deadline with pre-erasure snapshots still retained: a compliance breach, and DQ says so.
+    spark.sql(f"UPDATE {t.erasure_log} SET physical_deadline = TIMESTAMP '2000-01-01 00:00:00'")
+    assert not trading_dq.erasure_overdue(spark, t).passed
+
+    # The daily maintenance, as deployed (retention 0 days here instead of 3). The CDC tables keep no spare
+    # snapshot, so this completes the erasure even though the table is quiet.
+    time.sleep(1.1)  # maintenance truncates its cutoff to the second
+    maintenance.maintain(spark, t, snapshot_days=0, bronze_days=30)
     on_disk = everything_on_disk(spark, t)
     assert ADA not in on_disk
     assert token(ADA) not in on_disk
     assert GRACE in on_disk  # nothing else was lost
+    assert trading_dq.erasure_overdue(spark, t).passed
 
+    # The CDC reader's position was expired with the rest: it resets and replays bronze, which changes nothing
+    # silver already has, then applies the new change.
     land(spark, t, [(2, event("u", 130, account(2, GRACE, country="JP")))])
-    cdc.run(spark, t, checkpoints, KEY)  # the incremental reader survived the expiry
-    grace = spark.sql(f"SELECT country FROM {cdc.target_name(t, cdc.ACCOUNTS)} WHERE account_id = 2").first()
-    assert grace is not None
-    assert grace[0] == "JP"
+    cdc.run(spark, t, checkpoints, KEY)
+    rows = spark.sql(f"SELECT account_id, country, cdc_deleted FROM {cdc.target_name(t, cdc.ACCOUNTS)}").collect()
+    assert sorted((r["account_id"], r["country"], r["cdc_deleted"]) for r in rows) == [
+        (1, None, True),
+        (2, "JP", False),
+    ]
+
+
+def accounts_in_bronze(spark: SparkSession, t: Tables) -> set[int]:
+    return {json.loads(r["record_key"])["account_id"] for r in spark.table(t.bronze_cdc).collect()}

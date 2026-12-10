@@ -18,6 +18,12 @@ from lakehouse import cdc, cli
 from lakehouse.log import log
 from lakehouse.tables import Tables
 
+# Snapshots kept regardless of age, as a cushion for time travel and lagging readers. Tables holding personal
+# data keep none beyond the current one: their retention must be bounded by time alone, or a quiet table would
+# keep an erased person's files forever (see lakehouse/erasure.py).
+RETAIN_LAST = 20
+RETAIN_LAST_PII = 1
+
 
 def maintain(spark: SparkSession, t: Tables, snapshot_days: int, bronze_days: int) -> None:
     now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
@@ -29,6 +35,7 @@ def maintain(spark: SparkSession, t: Tables, snapshot_days: int, bronze_days: in
     for raw in (t.bronze, t.bronze_cdc):
         spark.sql(f"DELETE FROM {raw} WHERE ingested_at < TIMESTAMP '{now - timedelta(days=bronze_days)}'")
     cdc_silver = tuple(cdc.target_name(t, spec) for spec in cdc.TABLES)
+    personal_data = {t.bronze_cdc, cdc.target_name(t, cdc.ACCOUNTS)}  # raw events, and tombstoned account rows
 
     # Gold tables are excluded from compaction and manifest rewrites: those commit to main, and main must stay
     # an ancestor of the audit branch or write-audit-publish can no longer fast-forward it.
@@ -44,9 +51,10 @@ def maintain(spark: SparkSession, t: Tables, snapshot_days: int, bronze_days: in
     for table in (t.bronze, t.bronze_cdc, t.silver, *cdc_silver, t.quarantine, t.gold, t.fills_execution,
                   t.dim_products, t.dq_results, t.erasure_log):  # fmt: skip
         name = t.short(table)
+        retain = RETAIN_LAST_PII if table in personal_data else RETAIN_LAST
         expired = spark.sql(
             f"CALL {proc}.expire_snapshots("
-            f"table => '{name}', older_than => TIMESTAMP '{snapshot_cutoff}', retain_last => 20)"
+            f"table => '{name}', older_than => TIMESTAMP '{snapshot_cutoff}', retain_last => {retain})"
         ).first()
         orphans = spark.sql(
             f"CALL {proc}.remove_orphan_files(table => '{name}', older_than => TIMESTAMP '{orphan_cutoff}')"

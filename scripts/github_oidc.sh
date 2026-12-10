@@ -28,11 +28,21 @@ gcloud iam workload-identity-pools providers describe github --location=global -
 gcloud iam service-accounts describe "$SA" --project "$PROJECT" >/dev/null 2>&1 ||
   gcloud iam service-accounts create lake-deployer --project "$PROJECT" --display-name="Terraform deployer (GitHub)"
 
-# Terraform creates resources (editor) and grants IAM on service accounts, buckets and secrets.
-for role in roles/editor roles/iam.serviceAccountAdmin roles/storage.admin roles/secretmanager.admin; do
+# Terraform creates resources (editor) and grants IAM on service accounts and buckets.
+for role in roles/editor roles/iam.serviceAccountAdmin roles/storage.admin; do
   gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=$role \
     --condition=None --quiet >/dev/null
 done
+# Secret IAM (who may read a secret) is not in editor. Granted on this stack's secrets only: the project is
+# shared, and a deployer federated from a public repository must not reach other stacks' secrets.
+SECRETS_CONDITION=$(mktemp)
+cat >"$SECRETS_CONDITION" <<YAML
+title: lakehouse-secrets-only
+expression: "resource.name.startsWith('projects/$NUMBER/secrets/lake-')"
+YAML
+gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/secretmanager.admin \
+  --condition-from-file="$SECRETS_CONDITION" --quiet >/dev/null
+rm -f "$SECRETS_CONDITION"
 # Project IAM admin, but able to grant only the workload roles infra/iam.tf uses: the project is shared, so the
 # deployer must not be able to grant itself (or anyone) owner. Keep this list in step with infra/iam.tf and
 # infra/trading.tf.

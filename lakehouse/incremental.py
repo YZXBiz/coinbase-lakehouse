@@ -12,9 +12,27 @@ tests/test_lakehouse.py::test_incremental_reads_survive_expiry_of_the_snapshot_t
 later Iceberg plans availableNow from the committed offset.
 """
 
+from pyspark.errors import StreamingQueryException
+from pyspark.sql import SparkSession
 from pyspark.sql.streaming import DataStreamWriter
+
+EXPIRED_POSITION = "the snapshot was expired or removed"
 
 
 def catch_up(writer: DataStreamWriter) -> DataStreamWriter:
     """Everything new since the last committed offset, in one micro-batch, then stop."""
     return writer.trigger(once=True)
+
+
+def position_expired(error: StreamingQueryException) -> bool:
+    """The reader's last committed snapshot is gone: its table was quiet for longer than snapshot retention."""
+    return EXPIRED_POSITION in str(error)
+
+
+def reset_checkpoint(spark: SparkSession, path: str) -> None:
+    """Delete a streaming checkpoint (local or gs://). Only for readers whose sink makes a full replay a no-op."""
+    jvm, jsc = spark._jvm, spark._jsc
+    if jvm is None or jsc is None:  # Spark Connect sessions have no JVM handle
+        raise RuntimeError("resetting a checkpoint needs a classic (JVM-backed) Spark session")
+    jvm_path = jvm.org.apache.hadoop.fs.Path(path)
+    jvm_path.getFileSystem(jsc.hadoopConfiguration()).delete(jvm_path, True)

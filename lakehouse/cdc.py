@@ -20,13 +20,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from pyspark.errors import StreamingQueryException
 from pyspark.sql import Column as SparkColumn
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 from pyspark.sql.types import LongType, MapType, StringType, StructField, StructType
 
 from lakehouse import cli
-from lakehouse.incremental import catch_up
+from lakehouse.incremental import catch_up, position_expired, reset_checkpoint
 from lakehouse.log import log
 from lakehouse.tables import COMMON_PROPERTIES, Tables, has_snapshot
 
@@ -260,6 +261,21 @@ def run(spark: SparkSession, t: Tables, checkpoint_root: str, pii_key: str) -> N
     if not has_snapshot(spark, t.bronze_cdc):
         log("cdc_skipped", {"reason": "bronze cdc_events has no data yet"})
         return
+    checkpoint = f"{checkpoint_root}/silver_cdc"
+    try:
+        _apply_new_changes(spark, t, checkpoint, pii_key)
+    except StreamingQueryException as e:
+        if not position_expired(e):
+            raise
+        # bronze.cdc_events keeps no spare snapshots (so erasure completes on time); after a quiet spell longer
+        # than retention, the snapshot this reader stopped at is gone. Re-applying all of bronze is safe: the LSN
+        # guard turns every change silver already has into a no-op.
+        log("cdc_checkpoint_reset", {"checkpoint": checkpoint, "reason": "position expired"}, "WARNING")
+        reset_checkpoint(spark, checkpoint)
+        _apply_new_changes(spark, t, checkpoint, pii_key)
+
+
+def _apply_new_changes(spark: SparkSession, t: Tables, checkpoint: str, pii_key: str) -> None:
     source = (
         spark.readStream.format("iceberg")
         # Retention and erasure delete from bronze; neither adds change events, so their snapshots are skipped.
@@ -270,7 +286,7 @@ def run(spark: SparkSession, t: Tables, checkpoint_root: str, pii_key: str) -> N
     query = (
         catch_up(source.writeStream)
         .foreachBatch(lambda df, i: apply_batch(t, df, i, pii_key))
-        .option("checkpointLocation", f"{checkpoint_root}/silver_cdc")
+        .option("checkpointLocation", checkpoint)
         .start()
     )
     query.awaitTermination()

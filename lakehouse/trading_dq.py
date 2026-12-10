@@ -133,18 +133,24 @@ def cdc_freshness(spark: SparkSession, t: Tables, max_lag_minutes: float) -> Che
 
 
 def erasure_overdue(spark: SparkSession, t: Tables) -> CheckResult:
-    """Overdue = deadline passed while a snapshot from before the erasure is still retained, in either table."""
+    """Overdue = deadline passed while a snapshot from before the erasure is still retained, in either table.
+
+    The current snapshot never counts: bronze's is from after the purge, silver's from after the tombstone.
+    """
     oldest = {
-        table: _one(spark, f"SELECT min(committed_at) AS ts FROM {table}.snapshots")["ts"]
+        table: _one(spark, f"""
+            SELECT min(committed_at) AS ts FROM {table}.snapshots
+            WHERE snapshot_id <> (SELECT snapshot_id FROM {table}.refs WHERE name = 'main')
+        """)["ts"]
         for table in (t.bronze_cdc, cdc.target_name(t, cdc.ACCOUNTS))
-    }
+    }  # fmt: skip
     rows = spark.sql(f"SELECT account_id, erased_at FROM {t.erasure_log} WHERE physical_deadline < current_timestamp()")
     overdue = [
         r["account_id"] for r in rows.collect() if any(ts is not None and ts < r["erased_at"] for ts in oldest.values())
     ]
     return CheckResult(
         "erasure_overdue", t.erasure_log, Severity.ERROR, not overdue, len(overdue), 0,
-        {"accounts": overdue[:20], "remedy": "run lakehouse_maintenance (snapshot expiry + orphan removal)"},
+        {"accounts": overdue[:20], "remedy": "run lakehouse_maintenance (snapshot expiry deletes the old files)"},
     )  # fmt: skip
 
 

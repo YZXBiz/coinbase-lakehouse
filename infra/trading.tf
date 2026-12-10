@@ -66,9 +66,15 @@ resource "google_secret_manager_secret_iam_member" "spark_pii_key" {
 
 # --- The trading database -------------------------------------------------------------------------------
 
+# Instance names have been reported unusable for days after deletion; a suffix keeps `make down && make up` safe.
+resource "random_id" "trading_db" {
+  count       = local.cdc
+  byte_length = 2
+}
+
 resource "google_sql_database_instance" "trading" {
   count               = local.cdc
-  name                = "${var.prefix}-trading"
+  name                = "${var.prefix}-trading-${random_id.trading_db[0].hex}"
   database_version    = "POSTGRES_17"
   region              = var.region
   deletion_protection = false
@@ -126,6 +132,7 @@ ephemeral "random_password" "trading_db" {
 }
 
 # The same ephemeral value goes to the database user and the secret in one apply; neither lands in state.
+# If an apply fails between the two, they diverge: bump both *_wo_version values and apply again.
 resource "google_sql_user" "trading_app" {
   count               = local.cdc
   name                = "trading_app"
@@ -226,7 +233,7 @@ resource "google_managed_kafka_connector" "trading" {
     maximum_backoff = "1800s"
   }
 
-  depends_on = [google_sql_user.iam, google_project_iam_member.cdc]
+  depends_on = [google_sql_database.trading, google_sql_user.iam, google_project_iam_member.cdc]
 }
 
 # --- The trading simulator ------------------------------------------------------------------------------
@@ -297,6 +304,7 @@ resource "google_cloud_run_v2_worker_pool" "trading" {
   }
 
   depends_on = [
+    google_sql_database.trading,
     google_sql_user.trading_app,
     google_sql_user.iam,
     google_secret_manager_secret_version.trading_db_password,

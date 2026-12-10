@@ -19,5 +19,6 @@
   "topic.creation.default.replication.factor": "-1",
   "topic.creation.default.cleanup.policy": "compact",
   "topic.creation.default.delete.retention.ms": "86400000",
-  "topic.creation.default.segment.ms": "3600000"
+  "topic.creation.default.segment.ms": "3600000",
+  "topic.creation.default.max.compaction.lag.ms": "86400000"
 }

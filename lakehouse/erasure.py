@@ -4,13 +4,13 @@ Where an account's PII can live, and how each copy goes:
 - silver.trading_accounts: the CDC delete already turned the row into a tombstone with every PII column null.
 - bronze.cdc_events: every raw change event of the account (snapshot, inserts, updates, the delete's before
   image) holds email and full_name. This job deletes them: logically erased at once, no current read sees them.
-- older Iceberg snapshots of both tables still reference the pre-delete files. They cannot be expired here:
-  the incremental CDC reader keeps its position as a snapshot id, and expiring it breaks the stream ("Cannot
-  load current offset ... the snapshot was expired"). The daily maintenance expires snapshots older than the
-  retention window once every reader has moved past them, and expiry deletes the files only those snapshots
-  referenced: physically erased within RETENTION.
-- Kafka: the CDC topics are compacted, so after the delete's tombstone the key's older values are removed once
-  their segment rolls and delete.retention.ms passes (both set in connect/trading-postgres.json).
+- older Iceberg snapshots of both tables still reference the pre-delete files. The daily maintenance expires
+  snapshots older than the retention window, keeping no spare ones on these two tables, and expiry deletes the
+  files only those snapshots referenced: physically erased within RETENTION, however quiet the table.
+- Kafka: the CDC topics are compacted. After the delete's tombstone, the key's older values become eligible for
+  removal within max.compaction.lag.ms (connect/trading-postgres.json), but only from closed segments: a
+  partition that receives no new writes never rolls its active segment. A replay inside that window re-lands
+  the events in bronze, so every run purges all deleted accounts, not only new ones.
 
 Every erasure is logged in ops.erasure_log with the deadline for physical removal; DQ flags overdue ones.
 """
@@ -53,12 +53,16 @@ def pending(spark: SparkSession, t: Tables) -> list[tuple[int, datetime]]:
 
 
 def run(spark: SparkSession, t: Tables) -> int:
+    """Purge the raw events of every account deleted at the source; log first-time erasures (returned: how many).
+
+    Silver's tombstones are the list of deleted accounts: account ids are never reused, and tombstones stay.
+    """
     requests = pending(spark, t)
-    if not requests:
-        return 0
-    ids = ", ".join(str(account_id) for account_id, _ in requests)
+    deleted = f"SELECT account_id FROM {cdc.target_name(t, cdc.ACCOUNTS)} WHERE cdc_deleted"
     # The Debezium key identifies every event of the account, including deletes and Kafka tombstones.
-    match = f"topic = '{cdc.ACCOUNTS.topic}' AND CAST(get_json_object(record_key, '$.account_id') AS BIGINT) IN ({ids})"
+    match = (
+        f"topic = '{cdc.ACCOUNTS.topic}' AND CAST(get_json_object(record_key, '$.account_id') AS BIGINT) IN ({deleted})"
+    )
     counts = {
         r["account_id"]: r["n"]
         for r in spark.sql(f"""
@@ -66,12 +70,15 @@ def run(spark: SparkSession, t: Tables) -> int:
             FROM {t.bronze_cdc} WHERE {match} GROUP BY 1
         """).collect()
     }
-    spark.sql(f"DELETE FROM {t.bronze_cdc} WHERE {match}")
-    erased_at = datetime.now(UTC).replace(tzinfo=None)
-    rows = [
-        (account_id, deleted_at, erased_at, counts.get(account_id, 0), erased_at + RETENTION)
-        for account_id, deleted_at in requests
-    ]
-    spark.createDataFrame(rows, spark.table(t.erasure_log).schema).writeTo(t.erasure_log).append()
-    log("erasure_done", {"accounts": len(requests), "events_deleted": sum(counts.values())})
+    if counts:  # no commit when there is nothing to purge
+        spark.sql(f"DELETE FROM {t.bronze_cdc} WHERE {match}")
+    if requests:
+        erased_at = datetime.now(UTC).replace(tzinfo=None)
+        rows = [
+            (account_id, deleted_at, erased_at, counts.get(account_id, 0), erased_at + RETENTION)
+            for account_id, deleted_at in requests
+        ]
+        spark.createDataFrame(rows, spark.table(t.erasure_log).schema).writeTo(t.erasure_log).append()
+    if counts or requests:
+        log("erasure_done", {"new_accounts": len(requests), "events_deleted": sum(counts.values())})
     return len(requests)

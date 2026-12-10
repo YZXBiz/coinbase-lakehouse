@@ -42,7 +42,9 @@ def lakehouse_stream_supervisor() -> None:
                 cfg["kafka_bootstrap"],
                 "--topic",
                 cfg["topic_raw"],
-                # Subscribing to a pattern no topic matches yet is harmless: Debezium's topics join when they appear.
+                # A pattern no topic matches yet runs idle without error (checked against real Kafka); Debezium's
+                # topics join when they appear. Both queries share the batch: if either fails, the batch ends and
+                # this supervisor restarts both from their checkpoints.
                 "--cdc-topic-pattern",
                 cfg["cdc_topic_pattern"],
             ],

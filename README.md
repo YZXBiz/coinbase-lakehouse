@@ -62,7 +62,7 @@ make down     # destroy everything and print any leftovers (should be none)
 make cdc-up      # local CDC stack: Postgres + Kafka + Debezium (compose.yaml)
 make trading     # run the simulator against it
 make test-e2e    # Postgres -> Debezium -> Kafka -> Spark -> silver, replay, reconciliation, all real
-CDC=true make up # also the cloud trading source; build its image first with `make trading-image`
+CDC=true make up && make trading-image && CDC=true make infra   # cloud trading source; the image needs the registry first
 ```
 
 **Cost.** Roughly $1.5–2/hour while up: Managed Kafka (3 vCPU minimum) ≈ $0.34/h, Composer 3 small ≈ $0.3–0.5/h,
@@ -222,6 +222,10 @@ nothing.
 - **Verified locally only, not yet in the cloud:** reprocessing (`lakehouse_reprocess`). The SCD2 dimension,
   acknowledged-only `published` counts, and gap → backfill → continuity 0 have all run in the cloud, deployed
   by `deploy.yml`.
+- **Deployer IAM changed:** re-run `scripts/github_oidc.sh` before the next CI deploy. It adds `secretmanager.admin`
+  (conditioned to `lake-` secrets) and the Cloud SQL roles to what the deployer may grant.
+- **`CDC=true` binds roles on a shared principal:** the Managed Kafka service agent is per project; its two
+  Cloud SQL bindings are added member by member, but `make down` removes them for any other stack using them.
 - **Shared project:** `lake-deployer` holds `roles/editor` on the project, and its conditional project-IAM-admin
   binding means `gcloud projects add-iam-policy-binding` calls on this project now need an explicit
   `--condition` (Terraform is unaffected).
