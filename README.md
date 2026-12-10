@@ -91,7 +91,8 @@ SELECT * FROM `PROJECT.PROJECT-lake-warehouse.gold.ohlcv_1m` ORDER BY minute DES
 | Many small files, slow queries | `sql/ops/file_layout.sql` | check the `lakehouse_maintenance` DAG ran; it compacts and expires snapshots |
 | `make down` exits non-zero | it prints what survived; usually the subnet, held by Cloud Run's egress IP | wait a few minutes and run `make down` again |
 
-The first row has not happened in the cloud yet, so its path from alert to backfill is unverified there.
+The first row's backfill has been exercised in the cloud: four gaps (746 trades) left by ingester redeploys were
+refetched and continuity returned to 0. The alert itself has not been seen firing.
 
 ## Incident notes
 
@@ -124,6 +125,9 @@ Found in live runs, not by tests:
   The two archives were deleted, both ignore files now exclude the pattern, and `deploy.sh` prints what
   makes a release dirty. The same runs showed two plan problems, both fixed: no linux hashes in the
   provider lock file, and permanent dashboard drift.
+- **A fresh network makes concurrent Spark batches fail once.** On the first CI deploy, four batches started
+  together and three failed with "Failed to associate Dataproc firewall policy"; Airflow's retries started all
+  of them within ten minutes. Self-healing, so it stays a known first-run effect rather than serialised startup.
 - **Teardown is not one command's worth of guarantees:** the catalog refuses deletion while Spark-created
   tables exist (`scripts/drop_catalog.py` empties it), and Cloud Run's VPC egress holds a subnet IP for a while
   after the service is gone, so `make down` retries and exits non-zero if anything survives.
@@ -171,9 +175,12 @@ nothing.
 
 ## Known limits
 
-- **Verified locally only, not yet in the cloud:** the SCD2 dimension and reprocessing jobs and their two DAGs
-  (`lakehouse_dim_products`, `lakehouse_reprocess`), and the change that counts `published` on Kafka
-  acknowledgement. They run against the same local Iceberg catalog as the other jobs' tests.
+- **Verified locally only, not yet in the cloud:** reprocessing (`lakehouse_reprocess`). The SCD2 dimension,
+  acknowledged-only `published` counts, and gap → backfill → continuity 0 have all run in the cloud, deployed
+  by `deploy.yml`.
+- **Shared project:** `lake-deployer` holds `roles/editor` on the project, and its conditional project-IAM-admin
+  binding means `gcloud projects add-iam-policy-binding` calls on this project now need an explicit
+  `--condition` (Terraform is unaffected).
 
 - Alert policies exist but none has been seen firing, and no notification channel is set: pass `-var alert_email=...` to get emails.
 - The DLQ topic, silver quarantine and the publish-blocking DQ path are tested locally; in the cloud no invalid message or blocking failure occurred.
