@@ -179,36 +179,37 @@ resource "google_monitoring_alert_policy" "dag_failed" {
 }
 
 resource "google_monitoring_dashboard" "pipeline" {
+  # Written the way the API returns it (defaults explicit, zero positions omitted), or every plan shows drift.
   dashboard_json = jsonencode({
     displayName = "${var.prefix}: Coinbase lakehouse"
     mosaicLayout = {
       columns = 12
       tiles = [
         {
-          width = 6, height = 4, xPos = 0, yPos = 0
+          width = 6, height = 4
           widget = {
             title = "Trades published to Kafka (per minute)"
-            xyChart = { dataSets = [{ timeSeriesQuery = { timeSeriesFilter = {
+            xyChart = { dataSets = [{ plotType = "LINE", targetAxis = "Y1", timeSeriesQuery = { timeSeriesFilter = {
               filter      = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.ingester_published.name}\""
               aggregation = { alignmentPeriod = "60s", perSeriesAligner = "ALIGN_DELTA", crossSeriesReducer = "REDUCE_SUM" }
             } } }] }
           }
         },
         {
-          width = 6, height = 4, xPos = 6, yPos = 0
+          width = 6, height = 4, xPos = 6
           widget = {
             title = "Kafka bytes in (per topic)"
-            xyChart = { dataSets = [{ timeSeriesQuery = { timeSeriesFilter = {
+            xyChart = { dataSets = [{ plotType = "LINE", targetAxis = "Y1", timeSeriesQuery = { timeSeriesFilter = {
               filter      = "metric.type=\"managedkafka.googleapis.com/byte_in_count\""
               aggregation = { alignmentPeriod = "60s", perSeriesAligner = "ALIGN_RATE", crossSeriesReducer = "REDUCE_SUM", groupByFields = ["resource.label.topic_id"] }
             } } }] }
           }
         },
         {
-          width = 6, height = 4, xPos = 0, yPos = 4
+          width = 6, height = 4, yPos = 4
           widget = {
             title = "Data quality failures by check"
-            xyChart = { dataSets = [{ timeSeriesQuery = { timeSeriesFilter = {
+            xyChart = { dataSets = [{ plotType = "LINE", targetAxis = "Y1", timeSeriesQuery = { timeSeriesFilter = {
               filter      = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.dq_failures.name}\""
               aggregation = { alignmentPeriod = "300s", perSeriesAligner = "ALIGN_SUM", crossSeriesReducer = "REDUCE_SUM", groupByFields = ["metric.label.check"] }
             } } }] }
@@ -218,7 +219,7 @@ resource "google_monitoring_dashboard" "pipeline" {
           width = 6, height = 4, xPos = 6, yPos = 4
           widget = {
             title = "Airflow DAG runs by state"
-            xyChart = { dataSets = [{ timeSeriesQuery = { timeSeriesFilter = {
+            xyChart = { dataSets = [{ plotType = "LINE", targetAxis = "Y1", timeSeriesQuery = { timeSeriesFilter = {
               filter      = "metric.type=\"composer.googleapis.com/workflow/run_count\" AND resource.type=\"cloud_composer_workflow\" AND resource.label.workflow_name=starts_with(\"lakehouse_\")"
               aggregation = { alignmentPeriod = "300s", perSeriesAligner = "ALIGN_SUM", crossSeriesReducer = "REDUCE_SUM", groupByFields = ["metric.label.state"] }
             } } }] }
