@@ -13,9 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import psycopg
 import pytest
-import requests
 from pyspark.sql import SparkSession
 
 from lakehouse import cdc, trading_dq
@@ -43,25 +41,6 @@ def stack() -> Iterator[None]:
         compose.stop()
 
 
-def db() -> psycopg.Connection:
-    return psycopg.connect(local_connector.LOCAL_DATABASE_URL, autocommit=True)
-
-
-def wait_for_slot(timeout: float = 60) -> None:
-    """Changes made before the connector's replication slot exists are never streamed: the initial snapshot shows
-    only the state at snapshot time. Wait for the slot before changing anything that must arrive as an event."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with db() as conn:
-            if (
-                conn.execute("SELECT 1 FROM pg_replication_slots WHERE slot_name = 'dbz_trading' AND active").fetchone()
-                is not None
-            ):
-                return
-        time.sleep(1)
-    pytest.fail("Debezium never activated its replication slot")
-
-
 def drain(lake: Lake, checkpoint: str, silver_checkpoint: str) -> None:
     """Kafka -> bronze (everything available now), then bronze -> silver."""
     spark, t, _ = lake
@@ -72,7 +51,7 @@ def drain(lake: Lake, checkpoint: str, silver_checkpoint: str) -> None:
 
 
 def source_state() -> dict[str, set[tuple[Any, ...]]]:
-    with db() as conn:
+    with local_connector.connect() as conn:
         accounts = conn.execute("SELECT account_id, email, country, status FROM accounts").fetchall()
         orders = conn.execute("SELECT order_id, account_id, status, quantity::text FROM orders").fetchall()
         fills = conn.execute("SELECT fill_id, order_id, price::text FROM fills").fetchall()
@@ -112,7 +91,7 @@ def converge(lake: Lake, checkpoint: str, silver_checkpoint: str, timeout: float
 
 def test_silver_converges_to_the_database_through_real_cdc(stack: None, lake: Lake, tmp_path: Path):
     spark, t, _ = lake
-    with db() as conn:
+    with local_connector.connect() as conn:
         apply_schema(conn)
         # Before the connector exists: these rows arrive through Debezium's initial snapshot (op "r").
         conn.execute(
@@ -120,12 +99,10 @@ def test_silver_converges_to_the_database_through_real_cdc(stack: None, lake: La
             " ('ada@example.com', 'Ada Lovelace', 'GB', 'active'),"
             " ('grace@example.com', 'Grace Hopper', 'US', 'active')"
         )
-    requests.put(
-        f"{local_connector.CONNECT_URL}/connectors/trading/config", json=local_connector.local_config(), timeout=30
-    ).raise_for_status()
-    wait_for_slot()
+    local_connector.register()
+    local_connector.wait_for_slot()
 
-    with db() as conn:
+    with local_connector.connect() as conn:
         ada, grace = (r[0] for r in conn.execute("SELECT account_id FROM accounts ORDER BY account_id").fetchall())
         conn.execute(
             "INSERT INTO orders (account_id, product_id, side, quantity, limit_price, status) VALUES"
@@ -158,7 +135,7 @@ def test_silver_converges_to_the_database_through_real_cdc(stack: None, lake: La
     assert silver_state(spark, t) == before
 
     # Reconciliation over JDBC, with only the grants the simulator gives the reader (SELECT, nothing else).
-    with db() as conn:
+    with local_connector.connect() as conn:
         conn.execute("DROP ROLE IF EXISTS lakehouse_reader")
         conn.execute("CREATE ROLE lakehouse_reader LOGIN PASSWORD 'local-dev-only'")
         apply_schema(conn, reader_user="lakehouse_reader")

@@ -35,6 +35,12 @@ CREATE TABLE IF NOT EXISTS fills (
     filled_at  TIMESTAMPTZ    NOT NULL DEFAULT now()
 );
 
+-- Full before-images in the change stream for the tables Flink joins: a delete otherwise carries only the primary
+-- key, and the join (state keyed by order_id) cannot retract a row it cannot find. Not accounts: its before-image
+-- would put cleartext email into every delete event.
+ALTER TABLE orders REPLICA IDENTITY FULL;
+ALTER TABLE fills REPLICA IDENTITY FULL;
+
 -- What CDC replicates. Explicit, so a new table is never streamed out by accident (the connector must not
 -- auto-create a publication FOR ALL TABLES).
 DO $$

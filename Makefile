@@ -8,7 +8,7 @@ TFVARS  := -var project_id=$(PROJECT) -var cdc_enabled=$(CDC)
 IMAGE_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/ingester
 TRADING_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/trading
 
-.PHONY: help catalog ci lint typecheck test test-e2e test-fast cdc-up cdc-down trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
+.PHONY: help catalog ci lint typecheck test test-e2e test-fast cdc-up cdc-down flink-up trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
 
 help:          ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -26,7 +26,7 @@ typecheck:     ## ty, every rule an error
 test:          ## all tests, including local Spark + Iceberg
 	AIRFLOW_HOME=$$(mktemp -d) AIRFLOW__CORE__LOAD_EXAMPLES=False uv run pytest -q
 
-test-e2e:      ## end-to-end CDC: real Postgres, Kafka and Debezium in Docker through to silver
+test-e2e:      ## end to end in Docker: CDC through Spark to silver, and the Flink real-time path
 	AIRFLOW_HOME=$$(mktemp -d) uv run pytest -q -m e2e
 
 test-fast:     ## unit tests only (no Spark)
@@ -36,8 +36,14 @@ cdc-up:        ## local CDC stack: Postgres + Kafka + Debezium, connector regist
 	docker compose up -d --wait
 	uv run python -m trading.local_connector
 
-cdc-down:      ## stop the local CDC stack and delete its data
-	docker compose down -v
+flink-up:      ## local real-time path: the CDC stack plus Flink, with the slippage job running
+	docker compose --profile flink up -d --wait --build
+	uv run python -m trading.local_connector
+	docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic coinbase.trades.raw --partitions 3
+	docker compose exec jobmanager /opt/flink/jobs/job.sh start
+
+cdc-down:      ## stop the local stack (CDC and Flink) and delete its data
+	docker compose --profile flink down -v
 
 trading:       ## run the paper-trading service against the local database
 	DATABASE_URL=postgresql://trading:local-dev-only@localhost:15432/trading uv run python -m trading.simulator

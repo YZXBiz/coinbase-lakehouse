@@ -27,6 +27,13 @@ for attempt in 1 2 3 4 5 6; do
     break
   fi
   echo "destroy incomplete; remaining: $(terraform -chdir=infra state list | grep -v google_project_service | tr '\n' ' ')"
+  # Kafka Connect creates a network attachment in our subnet and can leave it behind when the cluster is gone,
+  # which blocks the subnet forever. Only attachments on this stack's subnet are touched.
+  for na in $(gcloud compute network-attachments list --regions=$REGION --format='value(name,subnetworks.list())' 2>/dev/null | awk '$2 ~ /\/subnetworks\/lake-subnet$/ {print $1}'); do
+    gcloud managed-kafka connect-clusters list --location=$REGION --format='value(name)' 2>/dev/null | grep -q '/lake-' && break
+    echo "deleting orphaned network attachment $na"
+    gcloud compute network-attachments delete "$na" --region=$REGION --quiet
+  done
   sleep 300
 done
 

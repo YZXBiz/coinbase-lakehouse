@@ -4,6 +4,7 @@ The schema must exist first: the publication is created by the schema, not by th
 """
 
 import json
+import time
 from pathlib import Path
 
 import psycopg
@@ -30,11 +31,33 @@ def local_config() -> dict[str, str]:
     }
 
 
+def connect() -> psycopg.Connection:
+    return psycopg.connect(LOCAL_DATABASE_URL, autocommit=True)
+
+
+def register() -> None:
+    requests.put(f"{CONNECT_URL}/connectors/trading/config", json=local_config(), timeout=30).raise_for_status()
+
+
+def wait_for_slot(timeout: float = 60) -> None:
+    """Changes made before the connector's replication slot exists are never streamed: the initial snapshot shows
+    only the state at snapshot time. Wait for the slot before changing anything that must arrive as an event."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with connect() as conn:
+            if (
+                conn.execute("SELECT 1 FROM pg_replication_slots WHERE slot_name = 'dbz_trading' AND active").fetchone()
+                is not None
+            ):
+                return
+        time.sleep(1)
+    raise TimeoutError("Debezium never activated its replication slot")
+
+
 def main() -> None:
-    with psycopg.connect(LOCAL_DATABASE_URL, autocommit=True) as conn:
+    with connect() as conn:
         apply_schema(conn)
-    response = requests.put(f"{CONNECT_URL}/connectors/trading/config", json=local_config(), timeout=30)
-    response.raise_for_status()
+    register()
     print(f"connector trading: {requests.get(f'{CONNECT_URL}/connectors/trading/status', timeout=10).json()}")
 
 

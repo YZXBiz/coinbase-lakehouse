@@ -2,7 +2,8 @@
 
 A streaming data platform with two data products. **Market data:** live trades stream from Coinbase through
 Kafka and Spark into Apache Iceberg tables. **Trading:** a paper-trading database is captured with CDC
-(Debezium) into the same lake, joined with the market data, and audited against its source. Airflow orchestrates the pipeline, data quality
+(Debezium) into the same lake, joined with the market data, and audited against its source. A Flink job computes
+the same execution quality in real time from the same topics. Airflow orchestrates the pipeline, data quality
 gates publishing, and BigQuery serves the results. All of it is Terraform, tested, monitored, and can be torn
 down and replayed with one command each.
 
@@ -22,6 +23,10 @@ trading simulator ──► Postgres ──► Debezium (Kafka Connect) ──�
                           └──── reconciliation (JDBC) ──── DQ gate ◄── gold.fills_execution ◄── silver.trading_*
                                                                        slippage vs audited bars   latest row per key,
                                                                                                   deletes, PII tokenized
+
+coinbase.trades.raw + trading.public.{orders,fills} ──► Flink SQL ──► trading.fills.slippage (upsert by fill_id)
+                                                        1-min VWAP in event time, changelog joins   seconds after a fill;
+                                                                                                     provisional
 ```
 
 | Concern | How it is handled here | Where |
@@ -30,6 +35,7 @@ trading simulator ──► Postgres ──► Debezium (Kafka Connect) ──�
 | Data contract | Every message parsed into a typed `Trade` or rejected with a reason to a dead-letter topic | `ingest/events.py` |
 | Streaming | Spark Structured Streaming Kafka → Iceberg, exactly-once via checkpointed offsets | `lakehouse/stream_bronze.py` |
 | Incremental batch | Iceberg streaming reads that catch up and stop: each run processes only new snapshots | `lakehouse/incremental.py` |
+| Real time | Flink SQL: event-time VWAP (watermarks, idle partitions), changelog joins on CDC, upsert sink, savepoint restarts | `flink/` |
 | Change data capture | Debezium (pgoutput) → Kafka → bronze; silver applies the latest change per key with an LSN guard, deletes as tombstones | `lakehouse/cdc.py` |
 | PII | Email tokenized with a keyed hash (key in Secret Manager, never in a query plan); names dropped | `lakehouse/cdc.py`, `secrets.py` |
 | Right to erasure | Deleted accounts' raw events purged from bronze, snapshot expiry completes it, overdue erasures fail DQ | `lakehouse/erasure.py` |
@@ -65,7 +71,8 @@ make down     # destroy everything and print any leftovers (should be none)
 
 make cdc-up      # local CDC stack: Postgres + Kafka + Debezium (compose.yaml)
 make trading     # run the simulator against it
-make test-e2e    # Postgres -> Debezium -> Kafka -> Spark -> silver, replay, reconciliation, all real
+make flink-up    # the same stack plus Flink, with the real-time slippage job (UI on localhost:8081)
+make test-e2e    # in Docker: CDC through Spark to silver (replay, reconciliation); Flink incl. a savepoint restart
 CDC=true make up && make trading-image && CDC=true make infra   # cloud trading source; the image needs the registry first
 ```
 
@@ -133,6 +140,11 @@ tests; moving to Avro with a registry is the step for when producers outside thi
 5. **Postgres → silver (CDC): converges to the source.** Debezium is at-least-once; silver keeps the change with
    the highest LSN per key, so duplicates and out-of-order replays are no-ops. The e2e test replays every topic
    from offset zero and checks nothing changes.
+6. **Kafka → Flink → `trading.fills.slippage`: effectively exactly-once per fill.** Source offsets live in Flink's
+   checkpoints; the sink upserts by `fill_id`, so a replay after a failure rewrites the same rows. The e2e test stops
+   the job with a savepoint, changes the source while it is down, resumes, and checks nothing is emitted twice.
+   The stream is **provisional**: a trade that arrives after its minute closed (5 s watermark) is dropped there, and
+   only the batch, which recomputes touched minutes, includes it. `gold.fills_execution` is the audited truth.
 
 ## Runbook
 
@@ -151,7 +163,9 @@ tests; moving to Avro with a registry is the step for when producers outside thi
 | Trading DQ: `cdc_*_missing_or_stale` blocks `fills_execution` | `ops.dq_results` details; is the connector `RUNNING`? (`gcloud managed-kafka connectors describe trading-postgres --connect-cluster lake-connect --location us-central1`) | a stopped connector resumes from its replication slot without loss; if the slot was dropped, delete the connector's offsets and let it re-snapshot (silver absorbs the snapshot idempotently) |
 | Cloud SQL disk growing | `SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots` | an inactive slot retains WAL forever: restart the connector, or drop the slot if the connector is gone for good |
 | DQ `erasure_overdue` | `ops.erasure_log` and the table's `.snapshots`: a snapshot older than the erasure is still retained | run `lakehouse_maintenance`; snapshot expiry deletes the files only those snapshots referenced |
-| `make down` exits non-zero | it prints what survived; usually the subnet, held by Cloud Run's egress IP | wait a few minutes and run `make down` again |
+| Flink job `RESTARTING` | the job's exceptions in the Flink UI (`localhost:8081`) | a missing topic heals once Debezium creates it. A parse error on a CDC topic means the message format changed: fix the job's table definitions first, since the job stops instead of dropping data |
+| A changed Flink job will not resume from its savepoint | the restore error names the operator whose state no longer matches | new SQL means a new operator graph: `job.sh stop`, then `job.sh start` with no savepoint. It re-reads from the earliest offsets, and the upsert sink makes that replay idempotent |
+| `make down` exits non-zero | it prints what survived; usually the subnet, held by Cloud Run's egress IP or by a network attachment Kafka Connect left behind | wait a few minutes and run `make down` again; it deletes orphaned attachments on its own subnet |
 
 The first row's backfill has been exercised in the cloud: four gaps (746 trades) left by ingester redeploys were
 refetched and continuity returned to 0. The alert itself has not been seen firing.
@@ -216,6 +230,20 @@ Found in live runs, not by tests:
 - **One Spark batch for silver→gold→DQ:** serverless batches pay startup and a billing minimum each, so three stages in one session cost a third as much. The stages stay separate modules.
 - **Gold excluded from compaction:** compaction commits to `main`, which would stop `main` from being an ancestor of `audit` and break fast-forward publishing.
 - **Iceberg catalog cache disabled:** `foreachBatch` runs in a cloned session with its own catalog instance, so a cached table in the parent serves stale snapshots. The tests caught this.
+- **Flink SQL, not a Java or PyFlink job:** the job is two windowed aggregations and two joins, which SQL says in
+  sixty lines, and the planner checks for state and correctness problems Java would leave to review. A Java UDF is
+  the escape hatch if SQL runs out.
+- **Batch and stream compute the same numbers, and the batch wins:** same minute buckets, side sign and double
+  arithmetic. The stream answers "how are fills executing right now"; reports read the audited batch table.
+- **A trade counts once in the stream too:** a reconnect replays the last trade, so the job collapses each
+  `trade_id` in its minute before aggregating (a cascading window), as silver's unique merge does for the batch.
+- **`ON CONFLICT DO DEDUPLICATE` at the sink:** the joins shuffle by `order_id` and product, not `fill_id`, so one
+  fill's changes can arrive at the sink out of order; Flink 2.3 refuses such a job until you choose. Deduplicating
+  restores per-fill order, and the state TTL (2 h) bounds its state.
+- **Full before-images for orders and fills (`REPLICA IDENTITY FULL`):** found by the e2e test, where a deleted fill
+  stayed in the output. Postgres's default delete event carries only the primary key, so the join, keyed by
+  `order_id`, could not find the row to retract. Accounts keep the default, so cleartext email never rides in a
+  delete event.
 - **Validation at the edge, quarantine downstream:** the ingester rejects contract breaks with a reason (DLQ), and silver re-validates because bronze also accepts REST backfills.
 
 ## Layout
@@ -224,6 +252,7 @@ Found in live runs, not by tests:
 ingest/      websocket → Kafka service (Dockerfile, Cloud Build)
 trading/     paper-trading simulator (schema, Dockerfile) and the local connector registration
 connect/     the Debezium connector config, shared by compose and Terraform
+flink/       the real-time slippage job (Flink SQL), its image, and job.sh (start, or stop with a savepoint)
 lakehouse/   Spark jobs: stream_bronze, silver, gold, dq, pipeline, maintenance, backfill, reprocess,
              dim_products; local.py is the on-disk Iceberg session used by tests
 dags/        Airflow DAGs + common/lakehouse.py (batch spec builder)
@@ -254,6 +283,11 @@ That account can grant only the workload roles in `infra/iam.tf`, never owner. B
 nothing.
 
 ## Known limits
+
+- **Flink runs locally and in CI only.** It is proven against real Postgres, Debezium and Kafka in Docker, not
+  deployed to GCP (it would need a Flink cluster on GKE or Dataproc, and a budget this project does not have).
+  Its output is a Kafka topic, so it has no ODCS contract or lineage events yet; Kafka topics are not in the
+  contract model. A fill whose order or bar arrives more than 2 hours late (the state TTL) stays unjoined there.
 
 - **CDC verified in the cloud (2026-12-10), without Composer:** batches were submitted with the DAGs' own spec
   builder, so the DAG wiring itself is proven by unit tests only. The run proved:

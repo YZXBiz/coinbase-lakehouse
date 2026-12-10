@@ -139,6 +139,8 @@ resource "google_sql_user" "trading_app" {
   instance            = google_sql_database_instance.trading[0].name
   password_wo         = ephemeral.random_password.trading_db.result
   password_wo_version = 1 # bump together with the secret's version to rotate
+  # Postgres refuses to drop a role that owns tables or holds grants; deleting the instance removes it anyway.
+  deletion_policy = "ABANDON"
 }
 
 resource "google_secret_manager_secret_version" "trading_db_password" {
@@ -153,6 +155,8 @@ resource "google_sql_user" "iam" {
   name     = each.value
   instance = google_sql_database_instance.trading[0].name
   type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+  # holds grants on the trading tables, so Postgres refuses DROP ROLE; the instance delete removes it
+  deletion_policy = "ABANDON"
 }
 
 # --- IAM ------------------------------------------------------------------------------------------------

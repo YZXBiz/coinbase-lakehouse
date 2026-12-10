@@ -1,4 +1,5 @@
 # Local CDC stack: the trading database, a single-broker Kafka and a Debezium Connect worker.
+# Profile `flink` adds a Flink session cluster for the real-time path (`make flink-up`).
 # The same connector config (connect/trading-postgres.json) runs on Managed Kafka Connect in GCP.
 # Credentials here are for this throwaway local stack only.
 name: lakehouse-cdc
@@ -58,3 +59,38 @@ services:
       test: ["CMD-SHELL", "curl -sf localhost:8083/connectors >/dev/null"]
       interval: 3s
       retries: 40
+
+  jobmanager: &flink
+    profiles: [flink]
+    build: flink
+    image: lake-flink:local
+    command: jobmanager
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        execution.checkpointing.dir: file:///flink-state/checkpoints
+        execution.checkpointing.savepoint-dir: file:///flink-state/savepoints
+        taskmanager.numberOfTaskSlots: 4
+    volumes: ["./flink:/opt/flink/jobs:ro", "flink-state:/flink-state"]
+    depends_on:
+      kafka: {condition: service_healthy}
+    ports: ["8081:8081"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf localhost:8081/overview >/dev/null"]
+      interval: 3s
+      retries: 40
+
+  taskmanager:
+    <<: *flink
+    command: taskmanager
+    ports: []
+    depends_on:
+      jobmanager: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf jobmanager:8081/taskmanagers | grep -q '\"id\"'"]
+      interval: 3s
+      retries: 40
+
+volumes:
+  flink-state:

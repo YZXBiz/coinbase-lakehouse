@@ -40,8 +40,9 @@ jobs:
       - name: tests (unit, DAG integrity, Spark + Iceberg end-to-end)
         run: make test
 
-  cdc-e2e:
-    # Real Postgres, Kafka and Debezium (compose.yaml) through Spark to silver; separate so the main job stays fast.
+  e2e:
+    # Real Postgres, Kafka, Debezium and Flink (compose.yaml): CDC through Spark to silver, and the Flink job with a
+    # savepoint restart. Separate so the main job stays fast.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
