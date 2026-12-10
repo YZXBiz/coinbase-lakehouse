@@ -43,6 +43,10 @@ trading simulator ──► Postgres ──► Debezium (Kafka Connect) ──�
 | Reprocessing | Rebuild silver + gold for a date range from bronze in one atomic commit each, republish through DQ | `lakehouse/reprocess.py` |
 | Dimensional modeling | Product catalogue as an SCD Type 2 dimension (one `MERGE`), as-of joins from trades | `lakehouse/dim_products.py` |
 | Table maintenance | Compaction, manifest rewrite, snapshot expiry, orphan removal, retention | `lakehouse/maintenance.py` |
+| Data contracts | ODCS v3.2.0 contract per data product: schema, owner, classification, SLAs, quality; CI fails on drift or an unversioned breaking change | `governance/` |
+| Classification | Every column public / internal / confidential / restricted; cleartext personal data may only live in bronze | `governance/contracts.py` |
+| PII leak guard | Published trading tables scanned for email addresses before every publish (blocking) | `lakehouse/trading_dq.py` |
+| Lineage | Every stage emits OpenLineage run events to `ops.lineage_events` and Dataplex (Data Lineage API) | `lakehouse/lineage.py` |
 | Orchestration | Airflow 3 on Composer 3: stream supervisor, incremental, maintenance, backfill, dimension, reprocess DAGs | `dags/` |
 | Observability | Structured logs → log-based metrics → alert policies + dashboard | `infra/monitoring.tf` |
 | Infrastructure | Terraform, isolated VPC, per-workload service accounts, remote state | `infra/` |
@@ -91,6 +95,34 @@ Query from BigQuery (catalog name = warehouse bucket name):
 ```sql
 SELECT * FROM `PROJECT.PROJECT-lake-warehouse.gold.ohlcv_1m` ORDER BY minute DESC LIMIT 20;
 ```
+
+## Governance
+
+**Contracts are the source of truth.** `governance/contracts/*.odcs.yaml` describe every lake table in the
+[Open Data Contract Standard](https://bitol-io.github.io/open-data-contract-standard/latest/standard) v3.2.0:
+columns and types, keys, owner, classification, SLAs, and the DQ checks that enforce them. CI checks that:
+
+- each contract validates against the official ODCS JSON schema (vendored in `governance/`);
+- every table matches exactly one contract, column for column, type for type, nullability included;
+- every quality check a contract promises exists in the DQ code;
+- a change that breaks consumers (a table or column removed, a type changed, a column made required) carries
+  a new major version (`scripts/contract_gate.py`, against the previous commit);
+- `governance/CATALOG.md`, the readable index of datasets, owners and SLAs, is regenerated (`make catalog`).
+
+**Classification and personal data.** Each column is `public`, `internal`, `confidential` (pseudonymous:
+account ids, email tokens, trading activity) or `restricted` (cleartext personal data). Restricted may live only
+in bronze, which only the pipeline reads; silver keeps a keyed token of the email and drops the name. A blocking
+`pii_leak` check scans the published trading tables for email addresses before each publish, for the case
+tokenization cannot see: personal data typed into a field that should not hold it.
+
+**Lineage.** Dataproc's automatic lineage skips Spark streaming reads, which every incremental job here uses,
+so the jobs declare their inputs and outputs (`lakehouse/lineage.py`) and emit OpenLineage START / COMPLETE /
+FAIL events to `ops.lineage_events` and, in the cloud, to Dataplex through the Data Lineage API.
+`sql/ops/lineage.sql` shows the latest run of every job.
+
+**Schema registry: not used, on purpose.** Managed Kafka's registry is in preview and supports Avro and Protobuf,
+not JSON. The market feed is validated at the edge (`ingest/events.py`) and the CDC envelope by the contract
+tests; moving to Avro with a registry is the step for when producers outside this repository appear.
 
 ## Delivery guarantees, end to end
 
@@ -185,6 +217,7 @@ lakehouse/   Spark jobs: stream_bronze, silver, gold, dq, pipeline, maintenance,
              dim_products; local.py is the on-disk Iceberg session used by tests
 dags/        Airflow DAGs + common/lakehouse.py (batch spec builder)
 infra/       Terraform: network, Kafka, catalog, buckets, IAM, Composer, Cloud Run, monitoring
+governance/  data contracts (ODCS), the contract checks, the generated catalog
 sql/ops/     runbook queries (tested against real tables, so they work when needed)
 scripts/     deploy / verify / down / drop_catalog
 tests/       ingester unit tests, DAG integrity, Spark + Iceberg end-to-end tests, modeling, runbook SQL

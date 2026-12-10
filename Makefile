@@ -8,7 +8,7 @@ TFVARS  := -var project_id=$(PROJECT) -var cdc_enabled=$(CDC)
 IMAGE_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/ingester
 TRADING_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/trading
 
-.PHONY: help ci lint typecheck test test-e2e test-fast cdc-up cdc-down trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
+.PHONY: help catalog ci lint typecheck test test-e2e test-fast cdc-up cdc-down trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
 
 help:          ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -102,3 +102,6 @@ logs-ingester: ## recent ingester logs
 
 logs-spark:    ## recent structured logs from Spark jobs
 	gcloud logging read 'resource.type="cloud_dataproc_batch" AND jsonPayload.message:"\"event\""' --limit=30 --freshness=1h --format='value(timestamp,resource.labels.batch_id,jsonPayload.message)'
+
+catalog:       ## regenerate governance/CATALOG.md from the data contracts
+	uv run python -c "from governance import contracts; contracts.CATALOG.write_text(contracts.render_catalog(contracts.load()))"

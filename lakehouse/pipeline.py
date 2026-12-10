@@ -11,8 +11,9 @@ separate Airflow tasks later is a DAG change only. A failed audit blocks only it
 
 import argparse
 import sys
+from contextlib import AbstractContextManager
 
-from lakehouse import cdc, cli, dq, erasure, gold, silver, trading_dq, trading_gold
+from lakehouse import cdc, cli, dq, erasure, gold, lineage, silver, trading_dq, trading_gold
 from lakehouse.dq import Window
 from lakehouse.log import log
 from lakehouse.secrets import pii_key
@@ -28,18 +29,28 @@ def main() -> None:
     e = args.extra
     spark, tables = cli.session("incremental_pipeline", args.catalog)
 
-    silver.run(spark, tables, args.checkpoint_root)
-    cdc.run(spark, tables, args.checkpoint_root, pii_key())
-    erasure.run(spark, tables)  # after the CDC apply, so its reader has consumed what is deleted
-    gold.run(spark, tables, args.checkpoint_root)
-    market_ok = dq.run(spark, tables, e.window_hours, e.max_lag_minutes)
+    def tracked(job: str) -> AbstractContextManager[None]:
+        return lineage.tracked(spark, tables, job)
+
+    with tracked("silver"):
+        silver.run(spark, tables, args.checkpoint_root)
+    with tracked("silver_cdc"):
+        cdc.run(spark, tables, args.checkpoint_root, pii_key())
+    with tracked("erasure"):
+        erasure.run(spark, tables)  # after the CDC apply, so its reader has consumed what is deleted
+    with tracked("gold"):
+        gold.run(spark, tables, args.checkpoint_root)
+    with tracked("market_dq"):
+        market_ok = dq.run(spark, tables, e.window_hours, e.max_lag_minutes)
     log("stage_done", {"stage": "market", "published": market_ok})
 
-    trading_gold.run(spark, tables)
-    source = trading_dq.jdbc_source(spark, e.source_jdbc_url) if e.source_jdbc_url else None
-    trading_ok = trading_dq.audit_and_publish(
-        spark, tables, Window.ending_now(e.window_hours), source, e.max_lag_minutes
-    )
+    with tracked("trading_gold"):
+        trading_gold.run(spark, tables)
+    with tracked("trading_dq"):
+        source = trading_dq.jdbc_source(spark, e.source_jdbc_url) if e.source_jdbc_url else None
+        trading_ok = trading_dq.audit_and_publish(
+            spark, tables, Window.ending_now(e.window_hours), source, e.max_lag_minutes
+        )
     log("stage_done", {"stage": "trading", "published": trading_ok})
     sys.exit(0 if market_ok and trading_ok else 1)
 

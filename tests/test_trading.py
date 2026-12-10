@@ -97,3 +97,20 @@ def test_a_fill_without_its_order_blocks_publishing(lake: Lake):
     assert not trading_dq.audit_and_publish(spark, t, Window.ending_now(3), None, 60)
     failed = {r[0] for r in spark.sql(f"SELECT check_name FROM {t.dq_results} WHERE NOT passed").collect()}
     assert "fills_have_orders" in failed
+
+
+def test_an_email_escaping_into_a_published_table_blocks_publishing(lake: Lake):
+    spark, t, checkpoints = lake
+    market(lake)
+    trading(lake)
+    # A source bug writes an email into a free-text column: tokenization never sees it, the scan does.
+    order = {"order_id": 7, "account_id": 1, "product_id": "BTC-USD", "side": "buy", "quantity": "2.0000000000",
+             "limit_price": "110.0000000000", "status": "ada@example.com",
+             "created_at": ISO, "updated_at": ISO}  # fmt: skip
+    land(spark, t, [event("u", 102, order)], cdc.ORDERS.topic)
+    cdc.run(spark, t, checkpoints, KEY)
+
+    assert not trading_dq.audit_and_publish(spark, t, Window.ending_now(3), source_from_silver(spark, t), 60)
+    failed = {r[0] for r in spark.sql(f"SELECT check_name FROM {t.dq_results} WHERE NOT passed").collect()}
+    assert failed >= {"pii_leak"}
+    assert published(spark, t) == []

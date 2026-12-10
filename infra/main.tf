@@ -37,7 +37,8 @@ locals {
     topic_raw             = local.topics.raw
     cdc_topic_pattern     = "trading\\.public\\..+"
     pii_key_secret        = "${google_secret_manager_secret.pii_key.id}/versions/latest"
-    source_jdbc_url       = local.source_jdbc_url # empty when CDC is off: the pipeline skips reconciliation
+    lineage_parent        = "projects/${var.project_id}/locations/${var.region}" # Dataplex lineage (Data Lineage API)
+    source_jdbc_url       = local.source_jdbc_url                                # empty when CDC is off: the pipeline skips reconciliation
     stream_ttl_seconds    = var.stream_ttl_seconds
   }
 }
@@ -50,6 +51,7 @@ resource "google_project_service" "apis" {
     "cloudbuild.googleapis.com",
     "composer.googleapis.com",
     "compute.googleapis.com",
+    "datalineage.googleapis.com",
     "dataproc.googleapis.com",
     "logging.googleapis.com",
     "managedkafka.googleapis.com",

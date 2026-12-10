@@ -50,6 +50,7 @@ GRANTABLE=(
   roles/managedkafka.client roles/logging.logWriter roles/monitoring.metricWriter roles/dataproc.worker
   roles/biglake.editor roles/serviceusage.serviceUsageConsumer roles/bigquery.dataEditor roles/bigquery.jobUser
   roles/composer.worker roles/dataproc.editor roles/cloudsql.client roles/cloudsql.instanceUser
+  roles/datalineage.producer
 )
 # IAM conditions allow at most 10 elements per hasOnly(), so the list is split into OR'd chunks. Terraform grants
 # one role per policy change, so each change matches one chunk.

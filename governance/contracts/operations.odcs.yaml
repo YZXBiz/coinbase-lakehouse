@@ -1,0 +1,128 @@
+# Data contract (Open Data Contract Standard v3.2.0). The source of truth for these tables:
+# CI fails if a table drifts from it or a change breaks it without a major version bump.
+apiVersion: v3.2.0
+kind: DataContract
+id: coinbase-lakehouse-operations
+name: Lakehouse operations
+version: 1.1.0
+status: active
+domain: platform
+dataProduct: operations
+description:
+  purpose: Data quality history and lineage of every data product.
+  usage: Read the main branch of gold tables; silver for drill-down. Bronze is pipeline-only.
+  limitations: 'Small volume by design: two products, a simulated trading desk.'
+team:
+  name: platform-data
+  members:
+  - username: YZXBiz
+    role: owner
+schema:
+- name: dq_results
+  physicalName: ops.dq_results
+  logicalType: object
+  description: Every data quality check result, every run.
+  dataGranularityDescription: One check in one run.
+  tags:
+  - layer:ops
+  properties:
+  - name: run_id
+    physicalType: string
+    logicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: internal
+  - name: checked_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+  - name: check_name
+    physicalType: string
+    logicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    classification: internal
+  - name: table_name
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+  - name: severity
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: Error blocks publishing; warn only alerts
+  - name: passed
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: internal
+  - name: observed
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+  - name: threshold
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+  - name: details
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: internal
+- name: lineage_events
+  physicalName: ops.lineage_events
+  logicalType: object
+  description: 'Which job run read and wrote which datasets: lineage reported by the jobs themselves.'
+  dataGranularityDescription: One OpenLineage run event.
+  tags:
+  - layer:ops
+  properties:
+  - name: event_time
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: When the event was emitted.
+  - name: job
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: Job name, as in lakehouse/lineage.py.
+  - name: run_id
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: 'One run: its START and COMPLETE or FAIL share it.'
+  - name: event_type
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: START, COMPLETE or FAIL.
+  - name: inputs
+    physicalType: array<string>
+    logicalType: array
+    required: true
+    classification: internal
+    description: Datasets read.
+  - name: outputs
+    physicalType: array<string>
+    logicalType: array
+    required: true
+    classification: internal
+    description: Datasets written.
+  - name: event
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: The OpenLineage run event as sent.

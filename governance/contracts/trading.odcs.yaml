@@ -1,0 +1,526 @@
+# Data contract (Open Data Contract Standard v3.2.0). The source of truth for these tables:
+# CI fails if a table drifts from it or a change breaks it without a major version bump.
+apiVersion: v3.2.0
+kind: DataContract
+id: coinbase-lakehouse-trading
+name: Paper trading
+version: 1.0.0
+status: active
+domain: trading
+dataProduct: trading
+description:
+  purpose: Accounts, orders and fills of the paper-trading database via CDC, and execution quality per fill. Contains pseudonymous
+    personal data.
+  usage: Read the main branch of gold tables; silver for drill-down. Bronze is pipeline-only.
+  limitations: 'Small volume by design: two products, a simulated trading desk.'
+team:
+  name: trading-data
+  members:
+  - username: YZXBiz
+    role: owner
+schema:
+- name: cdc_events
+  physicalName: bronze.cdc_events
+  logicalType: object
+  description: 'Every Debezium change event of the trading database as received. Holds cleartext personal data: readable by
+    the pipeline only; purged per account on erasure.'
+  dataGranularityDescription: One change event.
+  tags:
+  - layer:bronze
+  properties:
+  - name: topic
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: internal
+    description: Trading.public.<table>
+  - name: kafka_partition
+    physicalType: int
+    logicalType: integer
+    required: false
+    classification: internal
+    description: Kafka partition (null for backfilled rows).
+  - name: kafka_offset
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: internal
+    description: Kafka offset (null for backfilled rows).
+  - name: kafka_ts
+    physicalType: timestamp
+    logicalType: timestamp
+    required: false
+    classification: internal
+    description: Broker append time.
+  - name: record_key
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: confidential
+    description: Primary key as JSON.
+  - name: payload
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: restricted
+    description: Debezium envelope as received, incl. email and full name in clear; null for tombstones.
+  - name: ingested_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: When the row was written to the lake.
+  quality:
+  - name: erasure_overdue
+    type: custom
+    engine: lakehouse-dq
+    implementation: erasure_overdue
+    severity: error
+    dimension: conformity
+    description: No erased person's data in a snapshot past its deadline.
+- name: trading_accounts
+  physicalName: silver.trading_accounts
+  logicalType: object
+  description: Trading accounts, current state, from CDC. Email is a keyed token; names are not kept.
+  dataGranularityDescription: One account (deleted accounts stay as tombstones).
+  tags:
+  - layer:silver
+  properties:
+  - name: account_id
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: confidential
+    description: Pseudonymous account id.
+  - name: email_token
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: confidential
+    description: Keyed SHA-256 of the email; joinable, not reversible without the key.
+  - name: country
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: confidential
+    description: ISO country code.
+  - name: status
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: internal
+    description: Active or closed.
+  - name: created_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: false
+    classification: internal
+  - name: updated_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: false
+    classification: internal
+    description: Last change at the source.
+  - name: cdc_deleted
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: internal
+    description: 'Tombstone: deleted at the source; non-key columns are null.'
+  - name: cdc_lsn
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: internal
+    description: Postgres LSN of the change this row reflects; guards ordering.
+  - name: cdc_op
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: C, u, d or r (snapshot read).
+  - name: cdc_source_ts
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Commit time at the source.
+  - name: cdc_applied_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: When this change reached silver.
+  quality:
+  - name: cdc_accounts_missing_or_stale
+    type: custom
+    engine: lakehouse-dq
+    implementation: cdc_accounts_missing_or_stale
+    severity: error
+    dimension: consistency
+    description: Matches the trading database.
+  - name: cdc_freshness
+    type: custom
+    engine: lakehouse-dq
+    implementation: cdc_freshness
+    severity: warning
+    dimension: timeliness
+    description: Newest change applied recently.
+- name: trading_orders
+  physicalName: silver.trading_orders
+  logicalType: object
+  description: Orders, current state, from CDC.
+  dataGranularityDescription: One order.
+  tags:
+  - layer:silver
+  properties:
+  - name: order_id
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: internal
+  - name: account_id
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: confidential
+    description: Pseudonymous account id.
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: public
+  - name: side
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: internal
+    description: Buy or sell.
+  - name: quantity
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: confidential
+  - name: limit_price
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: confidential
+  - name: status
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: internal
+    description: Open, filled or cancelled.
+  - name: created_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: false
+    classification: internal
+  - name: updated_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: false
+    classification: internal
+    description: Last change at the source.
+  - name: cdc_deleted
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: internal
+    description: 'Tombstone: deleted at the source; non-key columns are null.'
+  - name: cdc_lsn
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: internal
+    description: Postgres LSN of the change this row reflects; guards ordering.
+  - name: cdc_op
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: C, u, d or r (snapshot read).
+  - name: cdc_source_ts
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Commit time at the source.
+  - name: cdc_applied_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: When this change reached silver.
+  quality:
+  - name: cdc_orders_missing_or_stale
+    type: custom
+    engine: lakehouse-dq
+    implementation: cdc_orders_missing_or_stale
+    severity: error
+    dimension: consistency
+    description: Matches the trading database.
+- name: trading_fills
+  physicalName: silver.trading_fills
+  logicalType: object
+  description: Fills, from CDC.
+  dataGranularityDescription: One fill.
+  tags:
+  - layer:silver
+  properties:
+  - name: fill_id
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: internal
+  - name: order_id
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: internal
+  - name: price
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: confidential
+  - name: quantity
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: confidential
+  - name: fee
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: confidential
+  - name: filled_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: false
+    classification: internal
+  - name: cdc_deleted
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: internal
+    description: 'Tombstone: deleted at the source; non-key columns are null.'
+  - name: cdc_lsn
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: internal
+    description: Postgres LSN of the change this row reflects; guards ordering.
+  - name: cdc_op
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: C, u, d or r (snapshot read).
+  - name: cdc_source_ts
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Commit time at the source.
+  - name: cdc_applied_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: When this change reached silver.
+  quality:
+  - name: cdc_fills_missing_or_stale
+    type: custom
+    engine: lakehouse-dq
+    implementation: cdc_fills_missing_or_stale
+    severity: error
+    dimension: consistency
+    description: Matches the trading database.
+  - name: fills_have_orders
+    type: custom
+    engine: lakehouse-dq
+    implementation: fills_have_orders
+    severity: error
+    dimension: consistency
+    description: Every fill's order exists.
+  - name: filled_orders_have_fills
+    type: custom
+    engine: lakehouse-dq
+    implementation: filled_orders_have_fills
+    severity: warning
+    dimension: completeness
+    description: Every filled order has a fill.
+- name: fills_execution
+  physicalName: gold.fills_execution
+  logicalType: object
+  description: 'Execution quality per fill: joined to its order and the audited bar of its minute. Readers see main, which
+    only moves after the trading audit passes.'
+  dataGranularityDescription: One fill.
+  tags:
+  - layer:gold
+  properties:
+  - name: fill_id
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: internal
+  - name: order_id
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: internal
+  - name: account_id
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: confidential
+    description: Pseudonymous; null if the order has not arrived yet.
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: public
+  - name: side
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: internal
+  - name: quantity
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: confidential
+  - name: price
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: confidential
+  - name: fee
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: confidential
+  - name: notional
+    physicalType: decimal(38,10)
+    logicalType: number
+    required: true
+    classification: confidential
+    description: Price * quantity
+  - name: limit_price
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: false
+    classification: confidential
+  - name: filled_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+  - name: bar_vwap
+    physicalType: decimal(38,10)
+    logicalType: number
+    required: false
+    classification: public
+    description: VWAP of the fill minute; null if no bar yet.
+  - name: slippage_bps
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: confidential
+    description: Vs bar_vwap, positive = worse for the trader.
+  - name: updated_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Last recompute.
+  quality:
+  - name: fills_execution_complete
+    type: custom
+    engine: lakehouse-dq
+    implementation: fills_execution_complete
+    severity: error
+    dimension: completeness
+    description: Every settled fill is in the table.
+  - name: fills_slippage_sanity
+    type: custom
+    engine: lakehouse-dq
+    implementation: fills_slippage_sanity
+    severity: error
+    dimension: accuracy
+    description: '|slippage| under 500 bps.'
+  - name: fills_without_bar
+    type: custom
+    engine: lakehouse-dq
+    implementation: fills_without_bar
+    severity: warning
+    dimension: completeness
+    description: Fills whose minute has no bar yet.
+  - name: pii_leak
+    type: custom
+    engine: lakehouse-dq
+    implementation: pii_leak
+    severity: error
+    dimension: conformity
+    description: No email address anywhere in the published table.
+- name: erasure_log
+  physicalName: ops.erasure_log
+  logicalType: object
+  description: Audit trail of right-to-erasure requests.
+  dataGranularityDescription: One erased account.
+  tags:
+  - layer:ops
+  properties:
+  - name: account_id
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: confidential
+    description: Pseudonymous id of the erased account.
+  - name: deleted_at_source
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Commit time of the delete in the trading database
+  - name: erased_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Raw events deleted from bronze (logical erasure)
+  - name: events_deleted
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: internal
+  - name: physical_deadline
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: By when no retained snapshot may still hold the data
+slaProperties:
+- property: latency
+  value: 40
+  unit: m
+  element: fills_execution.filled_at
+- property: retention
+  value: 30
+  unit: d
+  element: cdc_events
+- property: erasure
+  value: 4
+  unit: d
+  element: cdc_events

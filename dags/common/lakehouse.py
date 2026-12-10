@@ -50,8 +50,12 @@ SOURCE_PACKAGES = "org.postgresql:postgresql:42.7.15,com.google.cloud.sql:postgr
 
 
 def pipeline_properties(cfg: dict[str, Any]) -> dict[str, str]:
-    """The pipeline's driver gets the PII key's secret *name* (never the key) and, with CDC on, the JDBC jars."""
-    props: dict[str, str] = {"spark.dataproc.driverEnv.LAKEHOUSE_PII_KEY_SECRET": cfg["pii_key_secret"]}
+    """The pipeline's driver gets the PII key's secret *name* (never the key), where to report lineage, and with
+    CDC on, the JDBC jars."""
+    props: dict[str, str] = {
+        "spark.dataproc.driverEnv.LAKEHOUSE_PII_KEY_SECRET": cfg["pii_key_secret"],
+        "spark.dataproc.driverEnv.LAKEHOUSE_LINEAGE_PARENT": cfg["lineage_parent"],
+    }
     if cfg["source_jdbc_url"]:
         props["spark.jars.packages"] = SOURCE_PACKAGES
     return props

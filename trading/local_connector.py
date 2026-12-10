@@ -17,7 +17,10 @@ CONFIG = Path(__file__).parent.parent / "connect" / "trading-postgres.json"
 
 
 def local_config() -> dict[str, str]:
-    config: dict[str, str] = json.loads(CONFIG.read_text())
+    raw = json.loads(CONFIG.read_text())
+    if not isinstance(raw, dict):
+        raise ValueError(f"{CONFIG} must hold a JSON object")
+    config = {str(k): str(v) for k, v in raw.items()}
     return config | {
         "database.hostname": "postgres",
         "database.port": "5432",

@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the contract gate compares with the previous commit
       - uses: astral-sh/setup-uv@v10.4.2 # immutable releases: no floating major tag
         with:
           enable-cache: true
@@ -26,6 +28,11 @@ jobs:
         run: make lint
       - name: types
         run: make typecheck
+      - name: data contracts (no breaking change without a major version)
+        env:
+          # A push compares with the commit before it, a pull request with its base branch.
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: uv run python -m scripts.contract_gate "$BASE"
       - name: tests (unit, DAG integrity, Spark + Iceberg end-to-end)
         run: make test
 

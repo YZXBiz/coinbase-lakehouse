@@ -33,6 +33,7 @@ locals {
       "roles/bigquery.jobUser",
       "roles/logging.logWriter",
       "roles/monitoring.metricWriter",
+      "roles/datalineage.producer", # the jobs report lineage (lakehouse/lineage.py)
     ]
     composer = [
       "roles/composer.worker",

@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
+from typing import LiteralString, cast
 
 import psycopg
 import requests
@@ -115,7 +116,7 @@ def apply_schema(conn: psycopg.Connection, *, replication_user: str = "", reader
     """Tables, the publication, and the grants the readers need: SQL Terraform cannot run (it needs a session
     as the tables' owner). Idempotent, so it runs on every start."""
     with conn.transaction():
-        conn.execute(SCHEMA.read_text())  # ty: ignore[invalid-argument-type]
+        conn.execute(cast(LiteralString, SCHEMA.read_text()))  # a file shipped with the code, not input
         # Debezium streams the WAL (REPLICATION) and snapshots the tables; reconciliation only reads them.
         if replication_user:
             conn.execute(sql.SQL("ALTER USER {} WITH REPLICATION").format(sql.Identifier(replication_user)))
@@ -246,7 +247,8 @@ def main() -> None:
                 log("price_unavailable", {"error": str(e)}, "WARNING")
             if time.monotonic() - last_report >= 60:
                 log("heartbeat", {"actions": counts, "at": datetime.now(UTC)})
-                counts, last_report = {}, time.monotonic()
+                counts.clear()
+                last_report = time.monotonic()
             time.sleep(settings.tick_seconds)
 
 

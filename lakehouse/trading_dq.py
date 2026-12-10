@@ -9,6 +9,8 @@ Checks, on settled data only (changes still in flight through CDC are not failur
 - slippage sanity: no fill more than 5% from its minute's VWAP (ERROR), fills without a bar (WARN)
 - erasure overdue: an erased account's data is still in a retained snapshot after its deadline (ERROR: a
   compliance breach; maintenance has not expired old snapshots)
+- PII leak: no email address in any string column of what consumers read (ERROR: personal data escaped
+  tokenization; contracts classify these tables at most confidential)
 - CDC freshness: the newest change applied is recent (WARN: the simulator trades constantly, so silence means
   Debezium, Kafka or the stream stopped)
 """
@@ -154,6 +156,30 @@ def erasure_overdue(spark: SparkSession, t: Tables) -> CheckResult:
     )  # fmt: skip
 
 
+# Deliberately loose: a false alarm costs a look, a miss costs a breach.
+EMAIL_PATTERN: Final = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+
+
+def pii_leak(spark: SparkSession, t: Tables) -> CheckResult:
+    """Scan every string column of the consumer-facing trading tables (fills_execution as about to be published)."""
+    tables = {f"{t.fills_execution} VERSION AS OF '{AUDIT_BRANCH}'": t.fills_execution} | {
+        cdc.target_name(t, spec): cdc.target_name(t, spec) for spec in cdc.TABLES
+    }
+    hits: dict[str, int] = {}
+    for scan, name in tables.items():
+        df = spark.sql(f"SELECT * FROM {scan}")
+        strings = [f.name for f in df.schema.fields if f.dataType.simpleString() == "string"]
+        if not strings:
+            continue
+        leaked = df.where(" OR ".join(f"`{c}` RLIKE '{EMAIL_PATTERN}'" for c in strings)).count()
+        if leaked:
+            hits[name] = leaked
+    return CheckResult(
+        "pii_leak", t.fills_execution, Severity.ERROR, not hits, sum(hits.values()), 0,
+        {"rows_with_email_by_table": hits},
+    )  # fmt: skip
+
+
 def run_checks(
     spark: SparkSession, t: Tables, w: Window, source: Mapping[str, DataFrame] | None, max_lag_minutes: float
 ) -> list[CheckResult]:
@@ -164,6 +190,7 @@ def run_checks(
         lambda: slippage(spark, t, w),
         lambda: [cdc_freshness(spark, t, max_lag_minutes)],
         lambda: [erasure_overdue(spark, t)],
+        lambda: [pii_leak(spark, t)],
     ]
     if source is not None:
         checks += [lambda s=s: reconcile(spark, t, s, source[s.source_table], w) for s in cdc.TABLES]

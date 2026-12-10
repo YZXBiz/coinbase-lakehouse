@@ -14,10 +14,15 @@ SECRET_ENV = "LAKEHOUSE_PII_KEY_SECRET"  # noqa: S105 (env var name); value: pro
 LOCAL_ENV = "LAKEHOUSE_PII_KEY"  # the key itself; for local runs and tests only
 
 
-def access_secret(resource: str) -> str:
+def metadata_token() -> str:
+    """An access token for the batch's own service account, from the metadata server."""
     request = urllib.request.Request(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
     with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310 (fixed https URLs)
-        token = json.load(response)["access_token"]
+        return str(json.load(response)["access_token"])
+
+
+def access_secret(resource: str) -> str:
+    token = metadata_token()
     request = urllib.request.Request(
         f"https://secretmanager.googleapis.com/v1/{resource}:access", headers={"Authorization": f"Bearer {token}"}
     )

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pyspark.sql import SparkSession
 
-from lakehouse import dq, gold, silver
+from lakehouse import dq, gold, lineage, silver
 from lakehouse.tables import Tables
 
 pytestmark = pytest.mark.spark
@@ -42,12 +42,15 @@ def populated(lake: tuple[SparkSession, Tables, str]) -> tuple[SparkSession, Tab
     _ingest(spark, t, checkpoints, [(i, str(100 + i), NOW - timedelta(minutes=30)) for i in range(1, 6)])
     dq.publish(spark, t)
     # Processed but not yet published: leaves a bar waiting on the audit branch.
-    _ingest(spark, t, checkpoints, [(6, "120", NOW - timedelta(minutes=10))])
+    with lineage.tracked(spark, t, "gold"):
+        _ingest(spark, t, checkpoints, [(6, "120", NOW - timedelta(minutes=10))])
     return spark, t
 
 
 @pytest.mark.parametrize("path", SQL, ids=[p.name for p in SQL])
 def test_runbook_query_runs(populated: tuple[SparkSession, Tables], path: Path):
     spark, t = populated
-    rows = spark.sql(path.read_text().format(silver_trades=t.silver, gold_bars=t.gold)).collect()
+    rows = spark.sql(
+        path.read_text().format(silver_trades=t.silver, gold_bars=t.gold, lineage_events=t.lineage_events)
+    ).collect()
     assert rows, f"{path.name} returned nothing on the fixture data"

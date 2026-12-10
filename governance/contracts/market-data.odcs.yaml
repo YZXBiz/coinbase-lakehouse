@@ -1,0 +1,395 @@
+# Data contract (Open Data Contract Standard v3.2.0). The source of truth for these tables:
+# CI fails if a table drifts from it or a change breaks it without a major version bump.
+apiVersion: v3.2.0
+kind: DataContract
+id: coinbase-lakehouse-market-data
+name: Coinbase market data
+version: 1.0.0
+status: active
+domain: market
+dataProduct: market-data
+description:
+  purpose: Public Coinbase trades and one-minute bars for analysis and as the price reference of the trading product.
+  usage: Read the main branch of gold tables; silver for drill-down. Bronze is pipeline-only.
+  limitations: 'Small volume by design: two products, a simulated trading desk.'
+team:
+  name: market-data
+  members:
+  - username: YZXBiz
+    role: owner
+schema:
+- name: trades_raw
+  physicalName: bronze.trades_raw
+  logicalType: object
+  description: Every Coinbase trade message exactly as received from Kafka or the REST backfill. Replay source for silver.
+  dataGranularityDescription: One Kafka record or backfilled REST trade.
+  tags:
+  - layer:bronze
+  properties:
+  - name: source
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: Kafka or rest_backfill
+  - name: kafka_partition
+    physicalType: int
+    logicalType: integer
+    required: false
+    classification: internal
+    description: Kafka partition (null for backfilled rows).
+  - name: kafka_offset
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: internal
+    description: Kafka offset (null for backfilled rows).
+  - name: kafka_ts
+    physicalType: timestamp
+    logicalType: timestamp
+    required: false
+    classification: internal
+    description: Broker append time.
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: public
+    description: Kafka message key.
+  - name: payload
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: public
+    description: Message exactly as received; null for Kafka tombstones.
+  - name: ingested_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: When the row was written to the lake.
+- name: trades
+  physicalName: silver.trades
+  logicalType: object
+  description: Validated, typed, deduplicated trades.
+  dataGranularityDescription: One trade.
+  tags:
+  - layer:silver
+  properties:
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: public
+    description: Coinbase product, e.g. BTC-USD.
+  - name: trade_id
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    classification: public
+    description: Sequential per product; gaps mean lost trades.
+  - name: side
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: public
+    description: 'Maker order side: buy or sell.'
+  - name: price
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: public
+    description: Trade price in the quote currency.
+  - name: size
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: public
+    description: Trade size in the base currency.
+  - name: traded_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: public
+    description: Exchange time.
+  - name: source
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: Kafka or rest_backfill
+  - name: ingested_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Bronze ingestion time.
+  - name: kafka_partition
+    physicalType: int
+    logicalType: integer
+    required: false
+    classification: internal
+    description: Kafka partition (null for backfilled rows).
+  - name: kafka_offset
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: internal
+    description: Kafka offset (null for backfilled rows).
+  quality:
+  - name: silver_freshness
+    type: custom
+    engine: lakehouse-dq
+    implementation: silver_freshness
+    severity: error
+    dimension: timeliness
+    description: Newest trade ingested within the freshness SLA.
+  - name: silver_unique_trade
+    type: custom
+    engine: lakehouse-dq
+    implementation: silver_unique_trade
+    severity: error
+    dimension: uniqueness
+    description: No duplicate (product_id, trade_id).
+  - name: silver_trade_id_continuity
+    type: custom
+    engine: lakehouse-dq
+    implementation: silver_trade_id_continuity
+    severity: warning
+    dimension: completeness
+    description: No gaps in trade_id per product.
+- name: trades_quarantine
+  physicalName: silver.trades_quarantine
+  logicalType: object
+  description: Bronze rows that failed validation, with the reason. For inspection, never for analysis.
+  dataGranularityDescription: One rejected bronze row.
+  tags:
+  - layer:silver
+  properties:
+  - name: reason
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: Why the row was rejected.
+  - name: payload
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: public
+    description: The original payload.
+  - name: source
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: Kafka or rest_backfill
+  - name: kafka_partition
+    physicalType: int
+    logicalType: integer
+    required: false
+    classification: internal
+    description: Kafka partition (null for backfilled rows).
+  - name: kafka_offset
+    physicalType: bigint
+    logicalType: integer
+    required: false
+    classification: internal
+    description: Kafka offset (null for backfilled rows).
+  - name: ingested_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Bronze ingestion time.
+  quality:
+  - name: silver_quarantine_rate
+    type: custom
+    engine: lakehouse-dq
+    implementation: silver_quarantine_rate
+    severity: warning
+    dimension: conformity
+    description: Under 1% of rows quarantined.
+- name: dim_products
+  physicalName: silver.dim_products
+  logicalType: object
+  description: Coinbase product catalogue as a slowly changing dimension (type 2).
+  dataGranularityDescription: One version of one product.
+  tags:
+  - layer:silver
+  properties:
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: public
+    description: Natural key, e.g. BTC-USD
+  - name: base_currency
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: public
+  - name: quote_currency
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: public
+  - name: status
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: public
+    description: Online, offline, delisted, ...
+  - name: trading_disabled
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: public
+  - name: cancel_only
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: public
+  - name: post_only
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: public
+  - name: limit_only
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: public
+  - name: min_market_funds
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: public
+    description: Kept as the exchange sends it
+  - name: row_hash
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: public
+    description: Sha256 of the tracked attributes
+  - name: valid_from
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    classification: public
+    description: Inclusive
+  - name: valid_to
+    physicalType: timestamp
+    logicalType: timestamp
+    required: false
+    classification: public
+    description: Exclusive; null while current
+  - name: is_current
+    physicalType: boolean
+    logicalType: boolean
+    required: true
+    classification: public
+- name: ohlcv_1m
+  physicalName: gold.ohlcv_1m
+  logicalType: object
+  description: One-minute OHLCV bars per product. Readers see main, which only moves after the bars pass DQ.
+  dataGranularityDescription: One product-minute.
+  tags:
+  - layer:gold
+  properties:
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: public
+    description: Coinbase product.
+  - name: minute
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    classification: public
+    description: Bar start, UTC.
+  - name: open
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: public
+    description: First trade price.
+  - name: high
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: public
+    description: Highest trade price.
+  - name: low
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: public
+    description: Lowest trade price.
+  - name: close
+    physicalType: decimal(28,10)
+    logicalType: number
+    required: true
+    classification: public
+    description: Last trade price.
+  - name: volume
+    physicalType: decimal(38,10)
+    logicalType: number
+    required: true
+    classification: public
+    description: Sum of trade sizes.
+  - name: vwap
+    physicalType: decimal(38,10)
+    logicalType: number
+    required: true
+    classification: public
+    description: Volume-weighted average price.
+  - name: trade_count
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: public
+    description: Trades in the minute.
+  - name: updated_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: Last recompute.
+  quality:
+  - name: gold_reconciles_silver
+    type: custom
+    engine: lakehouse-dq
+    implementation: gold_reconciles_silver
+    severity: error
+    dimension: consistency
+    description: Bar volumes and counts equal silver's.
+  - name: gold_bar_sanity
+    type: custom
+    engine: lakehouse-dq
+    implementation: gold_bar_sanity
+    severity: error
+    dimension: accuracy
+    description: low <= open, close <= high; all positive.
+slaProperties:
+- property: latency
+  value: 40
+  unit: m
+  element: ohlcv_1m.minute
+- property: retention
+  value: 30
+  unit: d
+  element: trades_raw

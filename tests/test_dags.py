@@ -82,7 +82,11 @@ def test_batch_ids_are_valid_and_unique():
 
 def test_pipeline_gets_the_pii_secret_name_and_jdbc_jars_only_with_cdc():
     secret = "projects/p/secrets/lake-pii-key/versions/latest"
-    off = pipeline_properties({"pii_key_secret": secret, "source_jdbc_url": ""})
-    assert off == {"spark.dataproc.driverEnv.LAKEHOUSE_PII_KEY_SECRET": secret}
-    on = pipeline_properties({"pii_key_secret": secret, "source_jdbc_url": "jdbc:postgresql:///trading?x"})
+    cfg = {"pii_key_secret": secret, "lineage_parent": "projects/p/locations/us-central1", "source_jdbc_url": ""}
+    off = pipeline_properties(cfg)
+    assert off == {
+        "spark.dataproc.driverEnv.LAKEHOUSE_PII_KEY_SECRET": secret,
+        "spark.dataproc.driverEnv.LAKEHOUSE_LINEAGE_PARENT": "projects/p/locations/us-central1",
+    }
+    on = pipeline_properties(cfg | {"source_jdbc_url": "jdbc:postgresql:///trading?x"})
     assert "postgres-socket-factory" in on["spark.jars.packages"]
