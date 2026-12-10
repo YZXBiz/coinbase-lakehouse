@@ -3,6 +3,7 @@
   market:  bronze trades -> silver trades -> gold bars (audit) -> DQ -> publish bars
   trading: bronze CDC -> silver trading tables -> erasure -> gold fills_execution (audit, joins the audited bars)
            -> DQ incl. reconciliation against the trading database -> publish fills
+  then:    SLO evaluation of every data product from the DQ history (error budgets, burn-rate alerts)
 
 Each serverless batch pays ~1-2 minutes of startup and a one-minute billing minimum, so running every stage in
 one session is far cheaper than a batch per stage. The stages stay separate modules, so splitting them into
@@ -12,8 +13,9 @@ separate Airflow tasks later is a DAG change only. A failed audit blocks only it
 import argparse
 import sys
 from contextlib import AbstractContextManager
+from datetime import UTC, datetime
 
-from lakehouse import cdc, cli, dq, erasure, gold, lineage, silver, trading_dq, trading_gold
+from lakehouse import cdc, cli, dq, erasure, gold, lineage, silver, slo, trading_dq, trading_gold
 from lakehouse.dq import Window
 from lakehouse.log import log
 from lakehouse.secrets import pii_key
@@ -52,6 +54,9 @@ def main() -> None:
             spark, tables, Window.ending_now(e.window_hours), source, e.max_lag_minutes
         )
     log("stage_done", {"stage": "trading", "published": trading_ok})
+
+    with tracked("slo"):  # also after a blocked publish: that run is exactly what the error budget counts
+        slo.run(spark, tables, datetime.now(UTC).replace(tzinfo=None))
     sys.exit(0 if market_ok and trading_ok else 1)
 
 

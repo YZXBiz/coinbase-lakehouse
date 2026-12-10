@@ -4,12 +4,12 @@ apiVersion: v3.2.0
 kind: DataContract
 id: coinbase-lakehouse-operations
 name: Lakehouse operations
-version: 1.1.0
+version: 1.2.0
 status: active
 domain: platform
 dataProduct: operations
 description:
-  purpose: Data quality history and lineage of every data product.
+  purpose: Data quality history, SLO status and lineage of every data product.
   usage: Read the main branch of gold tables; silver for drill-down. Bronze is pipeline-only.
   limitations: 'Small volume by design: two products, a simulated trading desk.'
 team:
@@ -126,3 +126,78 @@ schema:
     required: true
     classification: internal
     description: The OpenLineage run event as sent.
+- name: slo_status
+  physicalName: ops.slo_status
+  logicalType: object
+  description: 'Every SLO evaluation: SLI, error budget, burn rates and the alert level.'
+  dataGranularityDescription: One SLO at one evaluation.
+  tags:
+  - layer:ops
+  properties:
+  - name: evaluated_at
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    classification: internal
+    description: When the SLO was evaluated (end of a pipeline run).
+  - name: slo
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+    description: SLO name, as in lakehouse/slo.py.
+  - name: data_product
+    physicalType: string
+    logicalType: string
+    required: true
+    classification: internal
+  - name: target
+    physicalType: double
+    logicalType: number
+    required: true
+    classification: internal
+    description: Fraction of runs that must be good.
+  - name: window_runs
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: internal
+    description: Runs in the 7-day window.
+  - name: bad_runs
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: internal
+  - name: sli
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+    description: Good fraction; null when the window has no runs.
+  - name: budget_remaining
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+    description: 1 untouched, 0 spent, negative overspent.
+  - name: burn_rate_1h
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+  - name: burn_rate_6h
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+  - name: burn_rate_3d
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: internal
+  - name: alert
+    physicalType: string
+    logicalType: string
+    required: false
+    classification: internal
+    description: page, ticket or null.

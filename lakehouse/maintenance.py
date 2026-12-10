@@ -39,7 +39,16 @@ def maintain(spark: SparkSession, t: Tables, snapshot_days: int, bronze_days: in
 
     # Gold tables are excluded from compaction and manifest rewrites: those commit to main, and main must stay
     # an ancestor of the audit branch or write-audit-publish can no longer fast-forward it.
-    for table in (t.bronze, t.bronze_cdc, t.silver, *cdc_silver, t.quarantine, t.dim_products, t.dq_results):
+    for table in (
+        t.bronze,
+        t.bronze_cdc,
+        t.silver,
+        *cdc_silver,
+        t.quarantine,
+        t.dim_products,
+        t.dq_results,
+        t.slo_status,
+    ):
         name = t.short(table)
         compacted = spark.sql(f"""
             CALL {proc}.rewrite_data_files(table => '{name}', options => map(
@@ -49,7 +58,7 @@ def maintain(spark: SparkSession, t: Tables, snapshot_days: int, bronze_days: in
         log("compacted", {"table": name, "result": compacted.asDict() if compacted is not None else None})
 
     for table in (t.bronze, t.bronze_cdc, t.silver, *cdc_silver, t.quarantine, t.gold, t.fills_execution,
-                  t.dim_products, t.dq_results, t.erasure_log):  # fmt: skip
+                  t.dim_products, t.dq_results, t.slo_status, t.erasure_log):  # fmt: skip
         name = t.short(table)
         retain = RETAIN_LAST_PII if table in personal_data else RETAIN_LAST
         expired = spark.sql(

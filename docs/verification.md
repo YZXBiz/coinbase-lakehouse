@@ -25,12 +25,13 @@ to GCP and run on live Coinbase data, last on 2026-12-10. CI runs the first two 
 | Lineage to `ops.lineage_events` and Dataplex | ✓ | | ✓ (`fills_execution` → 3 inputs) |
 | Flink real-time slippage, savepoint restart | | ✓ | |
 | dbt marts, all-or-nothing publish | ✓ | | |
+| SLOs: burn rates, page / ticket, recorded status | ✓ | | |
 | Alerts | | | defined, never seen firing |
 | Teardown leaves nothing billable | | | ✓ (`make down` lists leftovers) |
 
 Tests that were checked against a mutation they must catch: the Flink e2e test (no source idle timeout leaves every
 bar empty; resuming without the savepoint re-emits every row; Postgres's default replica identity leaves a deleted
-fill in the output), the expiry test (`availableNow` in place of `once` fails), the marts tests (without the
+fill in the output), the expiry test (`availableNow` in place of `once` fails), the SLO tests (an alert without its short window keeps firing after the fix), the marts tests (without the
 restore, a failed dbt test leaves the bad set live), and the erasure test (keeping 20 snapshots of personal data
 instead of 1 fails `erasure_overdue`).
 

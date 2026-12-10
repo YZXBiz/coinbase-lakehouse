@@ -57,6 +57,7 @@ JOBS: Final[dict[str, Io]] = {
     "gold": Io(("silver.trades",), ("gold.ohlcv_1m",)),
     "market_dq": Io(("silver.trades", "silver.trades_quarantine", "gold.ohlcv_1m"), ("ops.dq_results",)),
     "trading_gold": Io(("silver.trading_fills", "silver.trading_orders", "gold.ohlcv_1m"), ("gold.fills_execution",)),
+    "slo": Io(("ops.dq_results",), ("ops.slo_status",)),
     "marts": Io(("gold.ohlcv_1m", "gold.fills_execution"), ("marts.market_daily", "marts.execution_quality_daily")),
     "trading_dq": Io(
         (

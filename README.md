@@ -55,6 +55,7 @@ coinbase.trades.raw + trading.public.{orders,fills} ──► Flink SQL ──�
 | PII leak guard | Published trading tables scanned for email addresses before every publish (blocking) | `lakehouse/trading_dq.py` |
 | Lineage | Every stage emits OpenLineage run events to `ops.lineage_events` and Dataplex (Data Lineage API) | `lakehouse/lineage.py` |
 | Orchestration | Airflow 3 on Composer 3: stream supervisor, incremental, maintenance, backfill, dimension, reprocess DAGs | `dags/` |
+| SLOs | Per-product SLOs from the DQ history: error budgets, multi-window burn-rate alerts (page / ticket) | `lakehouse/slo.py`, [docs/slos.md](docs/slos.md) |
 | Observability | Structured logs → log-based metrics → alert policies + dashboard | `infra/monitoring.tf` |
 | Infrastructure | Terraform, isolated VPC, per-workload service accounts, remote state | `infra/` |
 | CI/CD | Lint, types (ty), tests (incl. Spark + Iceberg), tf validate; keyless deploys | `.github/workflows/` |
@@ -99,6 +100,7 @@ lakehouse/    Spark jobs (each runnable module is a Dataproc batch entry point) 
                 silver, gold, dq, transforms              market data
                 cdc, trading_gold, trading_dq, erasure    trading (CDC) data
                 marts              dbt build of analytics/, published as a set
+                slo                error budgets and burn-rate alerts from the DQ history
                 backfill, reprocess, dim_products, maintenance
                 tables, incremental, lineage, secrets, log, cli, local   shared platform code
 flink/        real-time slippage job (Flink SQL), its image, job.sh (start / stop with savepoint)
@@ -117,6 +119,7 @@ docs/         architecture, governance, runbook (+ queries/, tested against real
 |---|---|
 | [Architecture](docs/architecture.md) | the tables and their grain, delivery guarantees end to end, and why each design choice was made |
 | [Governance](docs/governance.md) | data contracts, classification and personal data, lineage |
+| [SLOs](docs/slos.md) | what each data product promises, its error budget, and when someone is paged |
 | [Runbook](docs/runbook.md) | every alert and known failure: how to diagnose it, how to fix it |
 | [Incident notes](docs/incidents.md) | what live runs found that tests did not, and what changed because of it |
 | [Verification](docs/verification.md) | what is proven by tests, end to end and in the cloud, and the known limits |

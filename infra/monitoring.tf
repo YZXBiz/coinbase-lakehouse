@@ -52,6 +52,7 @@ resource "time_sleep" "log_metrics_propagate" {
     active   = google_logging_metric.ingester_active.id
     rejected = google_logging_metric.ingester_rejected.id
     dq       = google_logging_metric.dq_failures.id
+    slo      = google_logging_metric.slo_alerts.id
   }
 }
 
@@ -84,6 +85,56 @@ resource "google_logging_metric" "dq_failures" {
   label_extractors = {
     check    = "REGEXP_EXTRACT(jsonPayload.message, \"\\\"check\\\": \\\"([a-z_]+)\\\"\")"
     severity = "REGEXP_EXTRACT(jsonPayload.message, \"\\\"check_severity\\\": \\\"([a-z]+)\\\"\")"
+  }
+}
+
+# Every SLO evaluation that crossed a burn-rate threshold (lakehouse/slo.py decides; this only counts).
+resource "google_logging_metric" "slo_alerts" {
+  name   = "${var.prefix}/slo_alerts"
+  filter = "resource.type=\"cloud_dataproc_batch\" AND jsonPayload.message:\"\\\"event\\\": \\\"slo_status\\\"\" AND (jsonPayload.message:\"\\\"alert\\\": \\\"page\\\"\" OR jsonPayload.message:\"\\\"alert\\\": \\\"ticket\\\"\")"
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    labels {
+      key        = "slo"
+      value_type = "STRING"
+    }
+    labels {
+      key        = "alert"
+      value_type = "STRING"
+    }
+  }
+  label_extractors = {
+    slo   = "REGEXP_EXTRACT(jsonPayload.message, \"\\\"slo\\\": \\\"([a-z_]+)\\\"\")"
+    alert = "REGEXP_EXTRACT(jsonPayload.message, \"\\\"alert\\\": \\\"([a-z]+)\\\"\")"
+  }
+}
+
+resource "google_monitoring_alert_policy" "slo_burn" {
+  for_each = {
+    page   = "burning error budget fast (6h and 1h burn rate >= 6): act now"
+    ticket = "burning error budget steadily (3d and 6h burn rate >= 1): act this week"
+  }
+  depends_on   = [time_sleep.log_metrics_propagate]
+  display_name = "${var.prefix}: SLO ${each.key}"
+  combiner     = "OR"
+  conditions {
+    display_name = "SLO ${each.value}"
+    condition_threshold {
+      filter          = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.slo_alerts.name}\" AND resource.type=\"cloud_dataproc_batch\" AND metric.label.alert=\"${each.key}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "1800s" # one pipeline run
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  notification_channels = local.channels
+  documentation {
+    content   = "An SLO is ${each.value}. `docs/queries/slo_status.sql` shows every SLO's budget and burn rates; the runbook row *SLO page / ticket* says what to do."
+    mime_type = "text/markdown"
   }
 }
 

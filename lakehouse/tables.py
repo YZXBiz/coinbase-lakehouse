@@ -57,6 +57,10 @@ class Tables:
         return f"{self.catalog}.ops.dq_results"
 
     @property
+    def slo_status(self) -> str:
+        return f"{self.catalog}.ops.slo_status"
+
+    @property
     def dim_products(self) -> str:
         return f"{self.catalog}.silver.dim_products"
 
@@ -200,12 +204,14 @@ def ensure_tables(spark: SparkSession, t: Tables) -> None:
     from lakehouse.cdc import ensure_cdc_tables  # these build on this module's Tables
     from lakehouse.erasure import ensure_erasure_log
     from lakehouse.lineage import ensure_lineage_events
+    from lakehouse.slo import ensure_slo_status
     from lakehouse.trading_gold import ensure_fills_execution
 
     ensure_cdc_tables(spark, t)
     ensure_fills_execution(spark, t)
     ensure_erasure_log(spark, t)
     ensure_lineage_events(spark, t)
+    ensure_slo_status(spark, t)
 
 
 # Schema changes to tables that already exist, checked on every start and applied only where still needed.

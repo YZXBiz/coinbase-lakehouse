@@ -10,9 +10,10 @@ Generated from `governance/contracts/` by `make catalog`; do not edit by hand.
 | `gold.ohlcv_1m` | market-data v1.0.0 | YZXBiz | internal | One product-minute. | One-minute OHLCV bars per product. Readers see main, which only moves after the bars pass DQ. |
 | `marts.execution_quality_daily` | analytics v1.0.0 | YZXBiz | internal | One product, side and UTC day. | Execution quality of the trading desk per product, side and day. Aggregated: no account ids. |
 | `marts.market_daily` | analytics v1.0.0 | YZXBiz | public | One product on one UTC day. | Daily OHLCV and VWAP per product, rolled up from the audited 1-minute bars. |
-| `ops.dq_results` | operations v1.1.0 | YZXBiz | internal | One check in one run. | Every data quality check result, every run. |
+| `ops.dq_results` | operations v1.2.0 | YZXBiz | internal | One check in one run. | Every data quality check result, every run. |
 | `ops.erasure_log` | trading v1.0.0 | YZXBiz | confidential | One erased account. | Audit trail of right-to-erasure requests. |
-| `ops.lineage_events` | operations v1.1.0 | YZXBiz | internal | One OpenLineage run event. | Which job run read and wrote which datasets: lineage reported by the jobs themselves. |
+| `ops.lineage_events` | operations v1.2.0 | YZXBiz | internal | One OpenLineage run event. | Which job run read and wrote which datasets: lineage reported by the jobs themselves. |
+| `ops.slo_status` | operations v1.2.0 | YZXBiz | internal | One SLO at one evaluation. | Every SLO evaluation: SLI, error budget, burn rates and the alert level. |
 | `silver.dim_products` | market-data v1.0.0 | YZXBiz | public | One version of one product. | Coinbase product catalogue as a slowly changing dimension (type 2). |
 | `silver.trades` | market-data v1.0.0 | YZXBiz | internal | One trade. | Validated, typed, deduplicated trades. |
 | `silver.trades_quarantine` | market-data v1.0.0 | YZXBiz | internal | One rejected bronze row. | Bronze rows that failed validation, with the reason. For inspection, never for analysis. |
