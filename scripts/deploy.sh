@@ -18,6 +18,10 @@ build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 # governance/ travels with the code: declarative products are built from their contracts at run time.
 zip -qr "$build/lakehouse.zip" lakehouse governance -x '*__pycache__*'
+# The Spark runtime has PyYAML and jsonschema but not sqlglot (probed on runtime 4.0, 2026-12-10). It is pure
+# Python, so the locked version from the venv rides in the zip; dbt is not, which is why the marts need an image.
+site=$(uv run python -c "import sqlglot, pathlib; print(pathlib.Path(sqlglot.__file__).parent.parent)")
+(cd "$site" && zip -qr "$build/lakehouse.zip" sqlglot -x '*__pycache__*')
 gcloud storage cp --quiet "$build/lakehouse.zip" "gs://$OPS/code/$RELEASE/lakehouse.zip"
 gcloud storage cp --quiet lakehouse/*.py "gs://$OPS/code/$RELEASE/jobs/"
 echo "$RELEASE" | gcloud storage cp --quiet - "gs://$OPS/code/RELEASE"

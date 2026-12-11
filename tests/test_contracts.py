@@ -135,3 +135,19 @@ def test_breaking_changes_need_a_major_version():
 
 def test_the_catalog_is_generated_from_the_contracts():
     assert contracts.CATALOG.read_text() == contracts.render_catalog(CONTRACTS), "run `make catalog`"
+
+
+def test_contracts_load_from_the_code_zip(tmp_path):
+    """Spark imports governance from lakehouse.zip, where there is no directory to glob (scripts/deploy.sh)."""
+    import subprocess
+    import sys
+    import zipfile
+
+    root = Path(contracts.__file__).parent
+    with zipfile.ZipFile(tmp_path / "code.zip", "w") as z:
+        for f in root.rglob("*"):
+            if f.is_file() and "__pycache__" not in f.parts:
+                z.write(f, f.relative_to(root.parent))
+    code = "import sys; sys.path.insert(0, 'code.zip'); from governance import contracts; print(len(contracts.load()))"
+    out = subprocess.run([sys.executable, "-I", "-c", code], cwd=tmp_path, capture_output=True, text=True, check=True)
+    assert int(out.stdout) == len(CONTRACTS)

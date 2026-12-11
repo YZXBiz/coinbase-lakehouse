@@ -14,14 +14,16 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache
-from pathlib import Path
+from importlib import resources
+from importlib.resources.abc import Traversable
 from typing import Any
 
 import jsonschema
 import jsonschema.protocols
 import yaml
 
-ROOT = Path(__file__).parent
+# Through importlib.resources, not __file__: in Spark the package is imported from the code zip.
+ROOT = resources.files("governance")
 CONTRACTS = ROOT / "contracts"
 ODCS_SCHEMA = ROOT / "odcs-json-schema-v3.2.0.json"
 CATALOG = ROOT / "CATALOG.md"
@@ -317,13 +319,14 @@ def parse(document: Mapping[str, Any]) -> Contract:
     )
 
 
-def read(path: Path) -> dict[str, Any]:
+def read(path: Traversable) -> dict[str, Any]:
     return yaml.safe_load(path.read_text())
 
 
-def load(directory: Path = CONTRACTS) -> dict[str, Contract]:
+def load(directory: Traversable = CONTRACTS) -> dict[str, Contract]:
     """Every contract, by file name."""
-    return {p.name: parse(read(p)) for p in sorted(directory.glob("*.odcs.yaml"))}
+    files = sorted((p for p in directory.iterdir() if p.name.endswith(".odcs.yaml")), key=lambda p: p.name)
+    return {p.name: parse(read(p)) for p in files}
 
 
 def tables(contracts: Mapping[str, Contract]) -> dict[str, tuple[Contract, TableSpec]]:

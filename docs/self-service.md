@@ -33,9 +33,9 @@ is the working example (hourly realized volatility from the published 1-minute b
 - **Full rebuilds.** Every run recomputes the table from its SQL. Right for derived aggregates over published
   data; a product that must be incremental (large inputs, its own checkpoints) is still hand-built.
 - **Reads published data only.** Plain table names in Spark SQL read `main`, so unaudited data cannot leak in.
-- **Deployed paused:** `make deploy` ships the generated DAGs and Terraform gives Composer sqlglot, but the DAGs
-  are created paused. The product job needs PyYAML, jsonschema and sqlglot in the serverless Spark runtime, and the
-  contracts readable as files rather than from inside the code zip: a custom container image, as the dbt marts
-  need. Unpause once that exists.
+- **Runs on the stock Spark runtime, no custom image.** A probe batch on runtime 4.0 (2026-12-10) found PyYAML
+  6.0.4 and jsonschema 4.26.0 already installed and sqlglot missing. sqlglot is pure Python, so `deploy.sh` puts the
+  locked version in the code zip, and the contracts are read through `importlib.resources`, which works inside the
+  zip (tested). Composer gets sqlglot through Terraform. Not yet run end to end in the cloud.
 - **CI runs every declared product** on an empty lake, so a contract whose SQL does not run, or does not produce
   its declared columns, fails CI before it ships.
