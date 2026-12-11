@@ -74,3 +74,23 @@ SELECT * FROM `PROJECT.PROJECT-lake-warehouse.gold.ohlcv_1m` ORDER BY minute DES
 - **Marts read `main` only:** a plain read of a gold table is its published branch, so data still on `audit`
   cannot reach an analyst. A test writes to the audit branch and checks the mart never sees it.
 - **Validation at the edge, quarantine downstream:** the ingester rejects contract breaks with a reason (DLQ), and silver re-validates because bronze also accepts REST backfills.
+
+## What the benchmark found
+
+From [`benchmark.md`](benchmark.md) (local, 10 cores, 1M trades; regenerate with `make bench`):
+
+- **Silver's `MERGE` is the pipeline's cost:** about 94% of a 1M-trade run (63 s of 68 s); gold and DQ are a few
+  seconds at any size measured. Throughput rises with volume (10k → 15k trades/s) as fixed costs amortize.
+- **Incremental reads pay off:** a 1% top-up runs in a fifth of the time a rebuild of the same day takes
+  (6.4 s vs 35.5 s). That is why silver and gold read incrementally and reprocessing is a separate DAG.
+- **Compaction is not free, and it does not help the incremental path:**
+  - Silver's incremental reader replays each append snapshot's own files, so compaction (a replace snapshot)
+    never changes what it reads.
+  - For full scans, compacting 300 small files into one *slowed* the day rebuild from 12.7 s to 35.2 s. One file
+    under Iceberg's 128 MB split size is one read task, so 9 of 10 cores idled; the small files gave the reader
+    parallelism.
+  - On GCS each small file also costs a request, which a local disk cannot show. File size is a trade between
+    request overhead and read parallelism, so the target size should follow a day's volume, not a constant.
+- **Cost follows time at this volume:** $0.72 per million events through the cloud stream, because serverless
+  executors bill while idle (12-DCU minimum); the per-event cost falls as volume grows.
+

@@ -13,9 +13,11 @@ KAFKA_PACKAGE = "org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4"  # matches th
 POSTGRES_PACKAGE = "org.postgresql:postgresql:42.7.15"  # source reconciliation reads the trading database
 
 
-def local_session(warehouse: str, app_name: str = "local", extra_packages: tuple[str, ...] = ()) -> SparkSession:
+def local_session(
+    warehouse: str, app_name: str = "local", extra_packages: tuple[str, ...] = (), cores: int = 2
+) -> SparkSession:
     session = (
-        SparkSession.builder.master("local[2]")
+        SparkSession.builder.master(f"local[{cores}]")
         .appName(app_name)
         .config("spark.jars.packages", ",".join((ICEBERG_PACKAGE, *extra_packages)))
         .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")

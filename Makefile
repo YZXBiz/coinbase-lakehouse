@@ -8,7 +8,7 @@ TFVARS  := -var project_id=$(PROJECT) -var cdc_enabled=$(CDC)
 IMAGE_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/ingester
 TRADING_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/trading
 
-.PHONY: help catalog ci lint typecheck test test-e2e test-fast cdc-up cdc-down flink-up ingest-local trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
+.PHONY: help catalog ci lint typecheck test test-e2e test-fast bench cdc-up cdc-down flink-up ingest-local trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
 
 help:          ## list targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -31,6 +31,9 @@ test-e2e:      ## end to end in Docker: CDC through Spark to silver, and the Fli
 
 test-fast:     ## unit tests only (no Spark)
 	AIRFLOW_HOME=$$(mktemp -d) AIRFLOW__CORE__LOAD_EXAMPLES=False uv run pytest -q -m "not spark"
+
+bench:         ## benchmark scale, incremental vs rebuild, small files on local Iceberg; writes docs/benchmark.md
+	uv run python -m scripts.benchmark
 
 catalog:       ## regenerate governance/CATALOG.md from the data contracts
 	uv run python -c "from governance import contracts; contracts.CATALOG.write_text(contracts.render_catalog(contracts.load()))"

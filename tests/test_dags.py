@@ -38,7 +38,15 @@ def test_all_dags_import_cleanly(dagbag):
         "lakehouse_backfill",
         "lakehouse_dim_products",
         "lakehouse_reprocess",
+        "product_market_volatility",  # generated from governance/contracts/market-volatility.odcs.yaml
     }
+
+
+def test_product_dags_come_from_their_contracts(dagbag):
+    dag = dagbag.dags["product_market_volatility"]
+    assert dag.schedule == "15 * * * *"  # the contract's frequency SLA
+    assert [t.task_id for t in dag.tasks] == ["build_gold_volatility_1h"]
+    assert "market-volatility" in dag.tags
 
 
 def test_incremental_dag_never_overlaps(dagbag):

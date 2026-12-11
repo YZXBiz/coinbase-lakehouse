@@ -11,7 +11,7 @@ from pyspark.sql import SparkSession
 
 from governance import contracts
 from governance.contracts import Classification, Column, ColumnSpec, ContractError, Engine
-from lakehouse import cdc, marts
+from lakehouse import cdc, marts, products
 from lakehouse.tables import NAMESPACES, Tables
 
 Lake = tuple[SparkSession, Tables, str]
@@ -30,6 +30,7 @@ def test_every_contract_is_valid_odcs():
         "trading.odcs.yaml",
         "operations.odcs.yaml",
         "analytics.odcs.yaml",
+        "market-volatility.odcs.yaml",
     }
     for name in CONTRACTS:
         assert contracts.odcs_errors(raw(name)) == [], name
@@ -57,6 +58,8 @@ def test_invalid_contracts_are_refused_at_load():
 def test_every_table_matches_exactly_one_contract(lake: Lake):
     spark, t, _ = lake
     marts.build(spark, t)  # dbt's output is checked against its contract like every other table
+    for d in products.declared(CONTRACTS):  # and so are the tables the platform builds from contracts
+        products.ensure(spark, t, d)
     described = contracts.tables(CONTRACTS)
     tables = {f"{ns}.{r['tableName']}" for ns in NAMESPACES for r in spark.sql(f"SHOW TABLES IN lake.{ns}").collect()}
     assert tables == set(described)  # no table without a contract, no contract for a table that is gone

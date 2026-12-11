@@ -16,7 +16,8 @@ fi
 
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
-zip -qr "$build/lakehouse.zip" lakehouse -x '*__pycache__*'
+# governance/ travels with the code: declarative products are built from their contracts at run time.
+zip -qr "$build/lakehouse.zip" lakehouse governance -x '*__pycache__*'
 gcloud storage cp --quiet "$build/lakehouse.zip" "gs://$OPS/code/$RELEASE/lakehouse.zip"
 gcloud storage cp --quiet lakehouse/*.py "gs://$OPS/code/$RELEASE/jobs/"
 echo "$RELEASE" | gcloud storage cp --quiet - "gs://$OPS/code/RELEASE"
@@ -24,4 +25,6 @@ echo "$RELEASE" | gcloud storage cp --quiet - "gs://$OPS/code/RELEASE"
 # Copy, never mirror: Composer keeps its own airflow_monitoring.py in the same folder.
 gcloud storage cp --quiet dags/*.py dags/.airflowignore "$DAGS/"
 gcloud storage cp --quiet dags/common/*.py "$DAGS/common/"
+# The product DAGs are generated from the contracts, so the contracts deploy with the DAGs.
+gcloud storage cp --quiet --recursive governance "$DAGS/"
 echo "deployed release $RELEASE"

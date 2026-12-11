@@ -93,6 +93,65 @@ class QualityCheck:
     name: str  # the check's name in its engine: a CheckResult name, or a dbt test's explicit name
 
 
+class Operator(StrEnum):
+    """ODCS comparison operators: the rule passes when the measured value satisfies it."""
+
+    MUST_BE = "mustBe"
+    MUST_NOT_BE = "mustNotBe"
+    MUST_BE_GREATER_THAN = "mustBeGreaterThan"
+    MUST_BE_GREATER_OR_EQUAL_TO = "mustBeGreaterOrEqualTo"
+    MUST_BE_LESS_THAN = "mustBeLessThan"
+    MUST_BE_LESS_OR_EQUAL_TO = "mustBeLessOrEqualTo"
+    MUST_BE_BETWEEN = "mustBeBetween"
+    MUST_NOT_BE_BETWEEN = "mustNotBeBetween"
+
+    def holds(self, value: float, threshold: float | tuple[float, float]) -> bool:
+        if isinstance(threshold, tuple):
+            low, high = threshold
+            inside = low <= value <= high
+            return inside if self is Operator.MUST_BE_BETWEEN else not inside
+        return {
+            Operator.MUST_BE: value == threshold,
+            Operator.MUST_NOT_BE: value != threshold,
+            Operator.MUST_BE_GREATER_THAN: value > threshold,
+            Operator.MUST_BE_GREATER_OR_EQUAL_TO: value >= threshold,
+            Operator.MUST_BE_LESS_THAN: value < threshold,
+            Operator.MUST_BE_LESS_OR_EQUAL_TO: value <= threshold,
+        }[self]
+
+
+class Metric(StrEnum):
+    """The ODCS library metrics the platform measures. Each yields a count of rows."""
+
+    NULL_VALUES = "nullValues"  # rows where the column is null
+    DUPLICATE_VALUES = "duplicateValues"  # rows beyond the first per key (column, or arguments.properties)
+    ROW_COUNT = "rowCount"
+    INVALID_VALUES = "invalidValues"  # rows outside arguments.validValues or not matching arguments.pattern
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    """A quality rule the platform executes itself (ODCS type library or sql), for declarative tables."""
+
+    name: str
+    severity: str  # error blocks publishing; anything else only alerts
+    operator: Operator
+    threshold: float | tuple[float, float]
+    metric: Metric | None = None
+    column: str | None = None
+    arguments: Mapping[str, Any] | None = None
+    query: str | None = None  # type sql: a scalar query over ${table}
+
+
+@dataclass(frozen=True, slots=True)
+class Pipeline:
+    """How the platform builds a declarative table: everything comes from its contract."""
+
+    transform: str  # Spark SQL over published (main) lake tables; the table is rebuilt from it each run
+    partition_by: tuple[str, ...]  # Iceberg partition transforms, e.g. days(hour)
+    rules: tuple[Rule, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class TableSpec:
     name: str
@@ -101,7 +160,8 @@ class TableSpec:
     description: str
     granularity: str
     columns: tuple[ColumnSpec, ...]
-    quality_checks: tuple[QualityCheck, ...]
+    quality_checks: tuple[QualityCheck, ...]  # enforced by code (custom); rules of declarative tables are in pipeline
+    pipeline: Pipeline | None = None  # set for declarative tables: the platform builds them from the contract
 
     @property
     def sensitivity(self) -> Classification:
@@ -114,6 +174,7 @@ class Sla:
     value: float
     unit: str
     element: str
+    schedule: str = ""  # cron, for a frequency SLA
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +185,9 @@ class Contract:
     owners: tuple[str, ...]
     tables: tuple[TableSpec, ...]
     slas: tuple[Sla, ...]
+
+    def sla(self, prop: str) -> Sla | None:
+        return next((s for s in self.slas if s.property == prop), None)
 
     @property
     def major(self) -> int:
@@ -165,6 +229,43 @@ def _quality(table: str, q: Mapping[str, Any]) -> QualityCheck:
     return QualityCheck(Engine(engine), q["implementation"])
 
 
+def _rule(table: str, q: Mapping[str, Any], column: str | None) -> Rule:
+    where = f"{table if column is None else f'{table}.{column}'} rule {q.get('name')!r}"
+    if "name" not in q:
+        raise ContractError(f"{where}: a declarative rule needs a name (it is the check's name in ops.dq_results)")
+    operators = [op for op in Operator if op.value in q]
+    if len(operators) != 1:
+        raise ContractError(f"{where}: needs exactly one operator, one of {[o.value for o in Operator]}")
+    op = operators[0]
+    raw = q[op.value]
+    threshold = (float(raw[0]), float(raw[1])) if isinstance(raw, list) else float(raw)
+    if isinstance(threshold, tuple) != (op in (Operator.MUST_BE_BETWEEN, Operator.MUST_NOT_BE_BETWEEN)):
+        raise ContractError(
+            f"{where}: {op.value} takes {'[low, high]' if isinstance(threshold, float) else 'one value'}"
+        )
+    severity = q.get("severity", "error")
+    if q.get("type") == "sql":
+        return Rule(q["name"], severity, op, threshold, query=q["query"])
+    metric = q.get("metric")
+    if q.get("type") != "library" or metric not in Metric:
+        raise ContractError(f"{where}: declarative rules are type sql or library with a metric in {list(Metric)}")
+    return Rule(q["name"], severity, op, threshold, Metric(metric), column, q.get("arguments"))
+
+
+def _custom(obj: Mapping[str, Any]) -> dict[str, Any]:
+    return {c["property"]: c["value"] for c in obj.get("customProperties", [])}
+
+
+def _pipeline(obj: Mapping[str, Any]) -> Pipeline | None:
+    custom = _custom(obj)
+    if "transform" not in custom:
+        return None
+    table = obj["physicalName"]
+    rules = [_rule(table, q, None) for q in obj.get("quality", [])]
+    rules += [_rule(table, q, p["name"]) for p in obj["properties"] for q in p.get("quality", [])]
+    return Pipeline(str(custom["transform"]), tuple(custom.get("partitionBy", ())), tuple(rules))
+
+
 def parse(document: Mapping[str, Any]) -> Contract:
     """The only door from YAML into the typed model: ODCS-valid and complete, or ContractError."""
     if errors := odcs_errors(document):
@@ -177,7 +278,11 @@ def parse(document: Mapping[str, Any]) -> Contract:
             description=obj["description"],
             granularity=obj["dataGranularityDescription"],
             columns=tuple(_column(obj["physicalName"], p) for p in obj["properties"]),
-            quality_checks=tuple(_quality(obj["physicalName"], q) for q in obj.get("quality", [])),
+            # A declarative table's quality entries are rules the platform runs; elsewhere they name code checks.
+            quality_checks=()
+            if "transform" in _custom(obj)
+            else tuple(_quality(obj["physicalName"], q) for q in obj.get("quality", [])),
+            pipeline=_pipeline(obj),
         )
         for obj in document.get("schema", [])
     )
@@ -188,7 +293,7 @@ def parse(document: Mapping[str, Any]) -> Contract:
         owners=tuple(m["username"] for m in document["team"]["members"] if m.get("role") == "owner"),
         tables=tables,
         slas=tuple(
-            Sla(s["property"], s["value"], s.get("unit", ""), s.get("element", ""))
+            Sla(s["property"], s["value"], s.get("unit", ""), s.get("element", ""), s.get("schedule", ""))
             for s in document.get("slaProperties", [])
         ),
     )

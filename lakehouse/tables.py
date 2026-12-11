@@ -9,6 +9,8 @@ Layers (medallion):
 CDC tables (trading database) are declared in lakehouse/cdc.py and created here too.
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from pyspark.sql import SparkSession
@@ -76,6 +78,17 @@ class Tables:
 
 # Shared by every table: v2 format, zstd Parquet, and merge-on-read off (copy-on-write keeps reads
 # simple for BigQuery). Metadata files are cleaned up as commits accumulate.
+@contextmanager
+def in_catalog(spark: SparkSession, catalog: str) -> Generator[None]:
+    """Resolve unqualified schema.table names in the lake catalog, for the duration of the block only."""
+    previous = spark.catalog.currentCatalog()
+    spark.catalog.setCurrentCatalog(catalog)
+    try:
+        yield
+    finally:
+        spark.catalog.setCurrentCatalog(previous)
+
+
 # Every namespace in the lake; marts holds dbt's output.
 NAMESPACES = ("bronze", "silver", "gold", "ops", "marts")
 

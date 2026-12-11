@@ -7,15 +7,14 @@ back to those snapshots (or are dropped, if this run created them). Readers see 
 
 import argparse
 import tempfile
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from pathlib import Path
 
 from pyspark.sql import SparkSession
 
 from lakehouse import cli, lineage
 from lakehouse.log import log
-from lakehouse.tables import Tables
+from lakehouse.tables import Tables, in_catalog  # dbt names tables schema.table
 
 PROJECT = Path(__file__).resolve().parent.parent / "analytics"
 KEEP_SNAPSHOTS = 5  # at least 2: a failed run restores the previous one
@@ -33,17 +32,6 @@ def current_snapshot(spark: SparkSession, table: str) -> int | None:
     return None if row is None else int(row[0])
 
 
-@contextmanager
-def current_catalog(spark: SparkSession, catalog: str) -> Generator[None]:
-    """dbt names tables schema.table; resolve them in the lake catalog for the duration of the build only."""
-    previous = spark.catalog.currentCatalog()
-    spark.catalog.setCurrentCatalog(catalog)
-    try:
-        yield
-    finally:
-        spark.catalog.setCurrentCatalog(previous)
-
-
 def restore(spark: SparkSession, t: Tables, before: Mapping[str, int | None]) -> None:
     for table, snapshot in before.items():
         if snapshot is None:
@@ -58,7 +46,7 @@ def build(spark: SparkSession, t: Tables, project: Path = PROJECT) -> None:
     from dbt.cli.main import dbtRunner  # the analytics dependency group; only this job needs it
 
     before = {table: current_snapshot(spark, table) for table in t.marts}
-    with tempfile.TemporaryDirectory() as scratch, current_catalog(spark, t.catalog):
+    with tempfile.TemporaryDirectory() as scratch, in_catalog(spark, t.catalog):
         result = dbtRunner().invoke([
             "build", "--project-dir", str(project), "--profiles-dir", str(project),
             "--target-path", f"{scratch}/target", "--log-path", f"{scratch}/logs", "--log-level", "warn",

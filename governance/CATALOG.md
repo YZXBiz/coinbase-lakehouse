@@ -8,6 +8,7 @@ Generated from `governance/contracts/` by `make catalog`; do not edit by hand.
 | `bronze.trades_raw` | market-data v1.0.0 | YZXBiz | internal | One Kafka record or backfilled REST trade. | Every Coinbase trade message exactly as received from Kafka or the REST backfill. Replay source for silver. |
 | `gold.fills_execution` | trading v1.0.0 | YZXBiz | confidential | One fill. | Execution quality per fill: joined to its order and the audited bar of its minute. Readers see main, which only moves after the trading audit passes. |
 | `gold.ohlcv_1m` | market-data v1.0.0 | YZXBiz | internal | One product-minute. | One-minute OHLCV bars per product. Readers see main, which only moves after the bars pass DQ. |
+| `gold.volatility_1h` | market-volatility v1.0.0 | YZXBiz | public | One product in one UTC hour. | Realized volatility (standard deviation of 1-minute log returns, scaled to an hour) and price range. |
 | `marts.execution_quality_daily` | analytics v1.0.0 | YZXBiz | internal | One product, side and UTC day. | Execution quality of the trading desk per product, side and day. Aggregated: no account ids. |
 | `marts.market_daily` | analytics v1.0.0 | YZXBiz | public | One product on one UTC day. | Daily OHLCV and VWAP per product, rolled up from the audited 1-minute bars. |
 | `ops.dq_results` | operations v1.2.0 | YZXBiz | internal | One check in one run. | Every data quality check result, every run. |
@@ -27,6 +28,9 @@ Generated from `governance/contracts/` by `make catalog`; do not edit by hand.
 |---|---|---|---|
 | market-data | latency | 40 m | `ohlcv_1m.minute` |
 | market-data | retention | 30 d | `trades_raw` |
+| market-volatility | frequency | 1 h | `` |
+| market-volatility | errorRate | 0.02  | `` |
+| market-volatility | retention | 90 d | `volatility_1h.hour` |
 | trading | latency | 40 m | `fills_execution.filled_at` |
 | trading | retention | 30 d | `cdc_events` |
 | trading | erasure | 4 d | `cdc_events` |

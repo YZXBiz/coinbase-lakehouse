@@ -97,8 +97,8 @@ def dataset(name: str) -> dict[str, str]:
     return {"namespace": "custom", "name": f"{NAMESPACE}.{name.replace('://', '.')}"}
 
 
-def event(job: str, run_id: str, state: RunState, now: datetime) -> dict[str, object]:
-    io = JOBS[job]
+def event(job: str, run_id: str, state: RunState, now: datetime, io: Io | None = None) -> dict[str, object]:
+    io = io or JOBS[job]
     return {
         "eventType": state.value,
         "eventTime": now.isoformat().replace("+00:00", "Z"),
@@ -124,10 +124,10 @@ def _send_to_dataplex(parent: str, body: dict[str, object]) -> None:
         raise RuntimeError(f"Data Lineage API {e.code}: {e.read().decode()[:300]}") from e
 
 
-def emit(spark: SparkSession, t: Tables, job: str, run_id: str, state: RunState) -> None:
+def emit(spark: SparkSession, t: Tables, job: str, run_id: str, state: RunState, *, io: Io | None = None) -> None:
     now = datetime.now(UTC)
-    body = event(job, run_id, state, now)
-    io = JOBS[job]
+    io = io or JOBS[job]
+    body = event(job, run_id, state, now, io)
     row = [(now.replace(tzinfo=None), job, run_id, state.value, list(io.inputs), list(io.outputs), json.dumps(body))]
     try:
         spark.createDataFrame(row, spark.table(t.lineage_events).schema).writeTo(t.lineage_events).append()
@@ -138,13 +138,14 @@ def emit(spark: SparkSession, t: Tables, job: str, run_id: str, state: RunState)
 
 
 @contextmanager
-def tracked(spark: SparkSession, t: Tables, job: str) -> Generator[None]:
-    """START before the job, COMPLETE after it, FAIL (then re-raise) if it raises."""
+def tracked(spark: SparkSession, t: Tables, job: str, io: Io | None = None) -> Generator[None]:
+    """START before the job, COMPLETE after it, FAIL (then re-raise) if it raises. `io` is for jobs not in JOBS,
+    such as declarative data products, whose inputs come from their SQL."""
     run_id = str(uuid.uuid4())
-    emit(spark, t, job, run_id, RunState.START)
+    emit(spark, t, job, run_id, RunState.START, io=io)
     try:
         yield
     except BaseException:
-        emit(spark, t, job, run_id, RunState.FAIL)
+        emit(spark, t, job, run_id, RunState.FAIL, io=io)
         raise
-    emit(spark, t, job, run_id, RunState.COMPLETE)
+    emit(spark, t, job, run_id, RunState.COMPLETE, io=io)

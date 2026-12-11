@@ -1,0 +1,144 @@
+# A declarative data product: this file is all of it. The platform (lakehouse/products.py) reads it and
+#   - creates the table from `schema`, partitioned by `partitionBy`, with an audit branch;
+#   - rebuilds it each run from `transform` (Spark SQL over published lake tables), onto the audit branch;
+#   - runs the `quality` rules (ODCS library and sql types), records them, and publishes only if none with
+#     severity error fails;
+#   - derives lineage from the tables the SQL reads, and refuses SQL that reads a table without a contract;
+#   - keeps `retention` days of rows, evaluates the `errorRate` SLO, and runs on the `frequency` schedule
+#     (dags/lakehouse_products.py generates the DAG).
+# No code changes: adding a product is adding a file like this one.
+apiVersion: v3.2.0
+kind: DataContract
+id: coinbase-lakehouse-market-volatility
+name: Market volatility
+version: 1.0.0
+status: active
+domain: market-data
+dataProduct: market-volatility
+description:
+  purpose: Hourly realized volatility and range per product, for risk limits and position sizing.
+  usage: Read the main branch; each hour is final once the next hour's bars are published.
+  limitations: Derived from 1-minute closes, so it misses moves inside a minute.
+team:
+  name: market-data
+  members:
+  - username: YZXBiz
+    role: owner
+schema:
+- name: volatility_1h
+  physicalName: gold.volatility_1h
+  logicalType: object
+  description: Realized volatility (standard deviation of 1-minute log returns, scaled to an hour) and price range.
+  dataGranularityDescription: One product in one UTC hour.
+  tags:
+  - layer:gold
+  customProperties:
+  - property: partitionBy
+    vendor: lakehouse
+    value: [days(hour)]
+  - property: transform
+    vendor: lakehouse
+    value: |
+      WITH returns AS (
+        SELECT product_id, minute, date_trunc('HOUR', minute) AS hour, high, low, open, volume,
+               ln(CAST(close AS DOUBLE) / CAST(lag(close) OVER (PARTITION BY product_id ORDER BY minute) AS DOUBLE))
+                 AS log_return
+        FROM gold.ohlcv_1m
+      )
+      SELECT product_id, hour,
+             count(*)                                                           AS bars,
+             stddev_samp(log_return) * sqrt(60)                                 AS realized_vol,
+             CAST((max(high) - min(low)) / min_by(open, minute) AS DOUBLE)      AS range_pct,
+             CAST(sum(volume) AS DOUBLE)                                        AS volume
+      FROM returns
+      GROUP BY product_id, hour
+  quality:
+  - name: volatility_one_row_per_product_hour
+    type: library
+    metric: duplicateValues
+    arguments:
+      properties: [product_id, hour]
+    mustBe: 0
+    severity: error
+    dimension: uniqueness
+  - name: volatility_not_negative
+    type: sql
+    query: SELECT count(*) FROM ${table} WHERE realized_vol < 0 OR range_pct < 0
+    mustBe: 0
+    severity: error
+    dimension: accuracy
+  - name: volatility_has_rows
+    type: library
+    metric: rowCount
+    mustBeGreaterThan: 0
+    severity: warning
+    dimension: completeness
+  properties:
+  - name: product_id
+    physicalType: string
+    logicalType: string
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 1
+    classification: public
+    quality:
+    - name: volatility_product_id_present
+      type: library
+      metric: nullValues
+      mustBe: 0
+      severity: error
+      dimension: completeness
+  - name: hour
+    physicalType: timestamp
+    logicalType: timestamp
+    required: true
+    primaryKey: true
+    primaryKeyPosition: 2
+    classification: public
+    description: Start of the UTC hour.
+  - name: bars
+    physicalType: bigint
+    logicalType: integer
+    required: true
+    classification: public
+    description: 1-minute bars in the hour (minutes with trades).
+    quality:
+    - name: volatility_bars_per_hour
+      type: library
+      metric: invalidValues
+      arguments:
+        pattern: '^([1-9]|[1-5][0-9]|60)$'
+      mustBe: 0
+      severity: error
+      dimension: conformity
+  - name: realized_vol
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: public
+    description: Null when the hour has a single bar (no return to measure).
+  - name: range_pct
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: public
+    description: (high - low) / open over the hour.
+  - name: volume
+    physicalType: double
+    logicalType: number
+    required: false
+    classification: public
+slaProperties:
+- property: frequency
+  value: 1
+  unit: h
+  scheduler: cron
+  schedule: 15 * * * *
+  description: Rebuilt every hour, after the half-hourly pipeline has published the bars.
+- property: errorRate
+  value: 0.02
+  description: At most 2% of runs may fail a blocking rule (the SLO's error budget).
+- property: retention
+  value: 90
+  unit: d
+  element: volatility_1h.hour

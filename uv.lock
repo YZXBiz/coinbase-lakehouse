@@ -688,6 +688,7 @@ ingest = [
 ]
 spark = [
     { name = "pyspark" },
+    { name = "sqlglot" },
 ]
 trading = [
     { name = "psycopg", extra = ["binary"] },
@@ -719,7 +720,10 @@ ingest = [
     { name = "requests", specifier = ">=2.32" },
     { name = "websockets", specifier = ">=15" },
 ]
-spark = [{ name = "pyspark", specifier = "==4.1.4" }]
+spark = [
+    { name = "pyspark", specifier = "==4.1.4" },
+    { name = "sqlglot", specifier = ">=30" },
+]
 trading = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
     { name = "requests", specifier = ">=2.32" },

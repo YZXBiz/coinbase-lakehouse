@@ -6,6 +6,7 @@ columns and types, keys, owner, classification, SLAs, and the DQ checks that enf
 
 - each contract validates against the official ODCS JSON schema (vendored in `governance/`);
 - every table matches exactly one contract, column for column, type for type, nullability included;
+- a declarative contract's SQL reads only contracted tables, and its rules are ones the platform can measure;
 - every quality check a contract promises exists in its engine: the pipeline's DQ code, or a named dbt test in `analytics/`;
 - a change that breaks consumers (a table or column removed, a type changed, a column made required) carries
   a new major version (`scripts/contract_gate.py`, against the previous commit);

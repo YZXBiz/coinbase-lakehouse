@@ -50,6 +50,7 @@ coinbase.trades.raw + trading.public.{orders,fills} ──► Flink SQL ──�
 | Analytics engineering | dbt marts (daily market, execution quality) built in the pipeline's Spark session from published gold; dbt tests gate them, Iceberg snapshots make them publish as a set | `analytics/`, `lakehouse/marts.py` |
 | Dimensional modeling | Product catalogue as an SCD Type 2 dimension (one `MERGE`), as-of joins from trades | `lakehouse/dim_products.py` |
 | Table maintenance | Compaction, manifest rewrite, snapshot expiry, orphan removal, retention | `lakehouse/maintenance.py` |
+| Self-service products | A new data product is one ODCS contract: the platform builds the table, audits it with the contract's rules, publishes, schedules it, derives lineage and tracks its SLO | `lakehouse/products.py`, [docs/self-service.md](docs/self-service.md) |
 | Data contracts | ODCS v3.2.0 contract per data product: schema, owner, classification, SLAs, quality; CI fails on drift or an unversioned breaking change | `governance/` |
 | Classification | Every column public / internal / confidential / restricted; cleartext personal data may only live in bronze | `governance/contracts.py` |
 | PII leak guard | Published trading tables scanned for email addresses before every publish (blocking) | `lakehouse/trading_dq.py` |
@@ -101,6 +102,7 @@ lakehouse/    Spark jobs (each runnable module is a Dataproc batch entry point) 
                 cdc, trading_gold, trading_dq, erasure    trading (CDC) data
                 marts              dbt build of analytics/, published as a set
                 slo                error budgets and burn-rate alerts from the DQ history
+                products           the self-service runtime: builds declarative products from their contracts
                 backfill, reprocess, dim_products, maintenance
                 tables, incremental, lineage, secrets, log, cli, local   shared platform code
 flink/        real-time slippage job (Flink SQL), its image, job.sh (start / stop with savepoint)
@@ -108,9 +110,10 @@ dags/         Airflow DAGs; common/lakehouse.py builds every Spark batch spec
 infra/        Terraform: network, Kafka, catalog, storage, IAM, Composer, Cloud Run, trading source, monitoring
 analytics/    dbt project: ephemeral staging over published gold, marts, named tests
 governance/   ODCS data contracts, their checks, the generated catalog (CATALOG.md)
-scripts/      deploy, verify, down, drop_catalog, contract_gate, github_oidc
+scripts/      deploy, verify, down, drop_catalog, contract_gate, github_oidc, benchmark
 tests/        one module per area; Spark tests marked `spark`, Docker tests marked `e2e`
-docs/         architecture, governance, runbook (+ queries/, tested against real tables), incidents, verification
+docs/         architecture, governance, self-service, SLOs, runbook (+ queries/, tested), incidents, benchmark,
+              verification
 ```
 
 ## Documentation
@@ -119,6 +122,8 @@ docs/         architecture, governance, runbook (+ queries/, tested against real
 |---|---|
 | [Architecture](docs/architecture.md) | the tables and their grain, delivery guarantees end to end, and why each design choice was made |
 | [Governance](docs/governance.md) | data contracts, classification and personal data, lineage |
+| [Self-service products](docs/self-service.md) | how a data product is declared in one contract file, and what the platform derives from it |
+| [Benchmark](docs/benchmark.md) | throughput, incremental vs rebuild, small files, and cost per million events measured in GCP |
 | [SLOs](docs/slos.md) | what each data product promises, its error budget, and when someone is paged |
 | [Runbook](docs/runbook.md) | every alert and known failure: how to diagnose it, how to fix it |
 | [Incident notes](docs/incidents.md) | what live runs found that tests did not, and what changed because of it |
