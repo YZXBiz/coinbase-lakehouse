@@ -48,8 +48,10 @@ Tests that were checked against a mutation they must catch:
   than 2 hours late (the state TTL) stays unjoined in the stream; the batch still covers it.
 - **Self-service products have not run end to end in the cloud.** Their dependencies were probed on the Spark
   runtime (PyYAML and jsonschema present; sqlglot shipped in the code zip) and loading from the zip is tested.
-- **dbt marts are not deployed:** the serverless Spark runtime has no dbt, so the marts job needs a custom
-  Dataproc container image (and the `analytics/` files shipped with the release) before a DAG can run it.
+- **dbt marts run in their own image, not yet proven in the cloud:** the stock runtime has no dbt (probed), so
+  `make marts-image` builds `analytics/Dockerfile` (dbt + the project, Spark mounted by the host) and the
+  `lakehouse_marts` DAG runs the job in it when gold publishes. The image is checked locally (dbt imports, runs as
+  uid 1099, no PySpark of its own).
 - **The cloud CDC run submitted batches directly**, with the DAGs' own spec builder, not through Composer. The DAG
   wiring is proven by unit tests (`tests/test_dags.py`).
 - **Runtime versions differ:** local Spark 4.1 + Iceberg 1.12; the serverless 4.0 runtime is Google's Spark 4.2

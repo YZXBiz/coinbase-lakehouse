@@ -95,3 +95,11 @@ resource "google_cloud_run_v2_service" "ingester" {
     google_compute_router_nat.main,
   ]
 }
+
+# The marts batches run in a custom image from this registry (analytics/Dockerfile).
+resource "google_artifact_registry_repository_iam_member" "spark_reads_images" {
+  location   = google_artifact_registry_repository.images.location
+  repository = google_artifact_registry_repository.images.name
+  role       = "roles/artifactregistry.reader"
+  member     = google_service_account.spark.member
+}

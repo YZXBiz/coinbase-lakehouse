@@ -92,18 +92,22 @@ def batch_spec(
     *,
     ttl_seconds: int,
     extra_properties: dict[str, str] | None = None,
+    container_image: str = "",
 ) -> dict[str, Any]:
     code = f"gs://{cfg['ops_bucket']}/code/{release}"
+    runtime: dict[str, Any] = {
+        "version": cfg["spark_runtime_version"],
+        "properties": {**SMALL, **catalog_properties(cfg), **(extra_properties or {})},
+    }
+    if container_image:  # a job whose Python dependencies the stock runtime lacks (the dbt marts)
+        runtime["container_image"] = container_image
     return {
         "pyspark_batch": {
             "main_python_file_uri": f"{code}/jobs/{job}.py",
             "python_file_uris": [f"{code}/lakehouse.zip"],
             "args": ["--catalog", "lake", "--checkpoint-root", f"gs://{cfg['ops_bucket']}/checkpoints", *args],
         },
-        "runtime_config": {
-            "version": cfg["spark_runtime_version"],
-            "properties": {**SMALL, **catalog_properties(cfg), **(extra_properties or {})},
-        },
+        "runtime_config": runtime,
         "environment_config": {
             "execution_config": {
                 "service_account": cfg["spark_service_account"],
@@ -133,7 +137,13 @@ def current_release(cfg: dict[str, Any]) -> str:
 
 
 def run_spark(
-    job: str, args: list[str], ttl_seconds: int, wait: bool = True, extra: dict[str, str] | None = None
+    job: str,
+    args: list[str],
+    ttl_seconds: int,
+    *,
+    wait: bool = True,
+    extra: dict[str, str] | None = None,
+    image: str = "",
 ) -> str:
     """Submit one serverless Spark batch; with wait=True, fail the task unless the batch SUCCEEDED."""
     from airflow.providers.google.cloud.hooks.dataproc import DataprocHook
@@ -143,7 +153,7 @@ def run_spark(
     release = current_release(cfg)
     hook = DataprocHook()
     bid = batch_id(job)
-    spec = batch_spec(cfg, release, job, args, ttl_seconds=ttl_seconds, extra_properties=extra)
+    spec = batch_spec(cfg, release, job, args, ttl_seconds=ttl_seconds, extra_properties=extra, container_image=image)
     print(f"submitting {bid} release={release}")
     operation = hook.create_batch(region=cfg["region"], project_id=cfg["project_id"], batch=spec, batch_id=bid)
     if not wait:

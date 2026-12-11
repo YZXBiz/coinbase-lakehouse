@@ -19,6 +19,12 @@ variable "prefix" {
   }
 }
 
+variable "marts_image" {
+  description = "Serverless Spark container image for the dbt marts job (make marts-image). Empty: the marts DAG skips."
+  type        = string
+  default     = ""
+}
+
 variable "ingester_image" {
   description = "Full Artifact Registry image reference for the ingester. Empty means the Cloud Run service is not created yet."
   type        = string

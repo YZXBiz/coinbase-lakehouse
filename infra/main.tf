@@ -33,6 +33,7 @@ locals {
     subnet                = google_compute_subnetwork.main.id
     spark_service_account = google_service_account.spark.email
     spark_runtime_version = var.spark_runtime_version
+    marts_image           = var.marts_image
     kafka_bootstrap       = local.kafka_bootstrap
     topic_raw             = local.topics.raw
     cdc_topic_pattern     = "trading\\.public\\..+"

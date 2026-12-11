@@ -7,8 +7,9 @@ CDC     ?= false
 TFVARS  := -var project_id=$(PROJECT) -var cdc_enabled=$(CDC)
 IMAGE_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/ingester
 TRADING_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/trading
+MARTS_REPO = $(REGION)-docker.pkg.dev/$(PROJECT)/lake-images/marts
 
-.PHONY: help catalog ci lint typecheck test test-e2e test-fast bench cdc-up cdc-down flink-up ingest-local trading tf-check bootstrap plan infra image trading-image ingester deploy up verify down logs-ingester logs-spark
+.PHONY: help catalog ci lint typecheck test test-e2e test-fast bench cdc-up cdc-down flink-up ingest-local trading tf-check bootstrap plan infra image trading-image marts-image ingester deploy up verify down logs-ingester logs-spark
 
 help:          ## list targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -74,6 +75,7 @@ bootstrap:     ## create the Terraform state bucket (once per project)
 # Local state (built image tags) lives in .cache/, with the tool caches.
 IMAGE_FILE := .cache/ingester-image
 TRADING_IMAGE_FILE := .cache/trading-image
+MARTS_IMAGE_FILE := .cache/marts-image
 # Keeps the running ingester: the image just built ($(IMAGE_FILE)), else the one deployed now (a CI runner has no
 # image file). Without either, apply would delete the Cloud Run service. Empty only on a first-ever deploy.
 CURRENT_IMAGE = $(shell cat $(IMAGE_FILE) 2>/dev/null || gcloud run services describe lake-ingester --region $(REGION) \
@@ -81,7 +83,8 @@ CURRENT_IMAGE = $(shell cat $(IMAGE_FILE) 2>/dev/null || gcloud run services des
 CURRENT_TRADING_IMAGE = $(shell cat $(TRADING_IMAGE_FILE) 2>/dev/null || gcloud run worker-pools describe lake-trading \
   --region $(REGION) --project $(PROJECT) --format='value(template.containers[0].image)' 2>/dev/null)
 IMAGE_VAR = $(if $(CURRENT_IMAGE),-var ingester_image=$(CURRENT_IMAGE)) \
-  $(if $(CURRENT_TRADING_IMAGE),-var trading_image=$(CURRENT_TRADING_IMAGE))
+  $(if $(CURRENT_TRADING_IMAGE),-var trading_image=$(CURRENT_TRADING_IMAGE)) \
+  $(if $(wildcard $(MARTS_IMAGE_FILE)),-var marts_image=$$(cat $(MARTS_IMAGE_FILE)))
 
 plan:          ## terraform plan against the live state (read-only)
 	$(TF) init -input=false -reconfigure -backend-config="bucket=$(STATE)" >/dev/null
@@ -104,10 +107,16 @@ trading-image: ## build the trading simulator image; writes the tag to .cache/tr
 	  --substitutions=_IMAGE=$(TRADING_REPO):$(TAG),_DOCKERFILE=trading/Dockerfile .
 	mkdir -p .cache && echo $(TRADING_REPO):$(TAG) > $(TRADING_IMAGE_FILE)
 
+marts-image:   ## build the dbt marts Spark container image; writes the tag to .cache/marts-image
+	$(eval TAG := $(shell git rev-parse --short HEAD 2>/dev/null || echo nogit)-$(shell date -u +%Y%m%d%H%M%S))
+	gcloud builds submit --region=$(REGION) --config ingest/cloudbuild.yaml \
+	  --substitutions=_IMAGE=$(MARTS_REPO):$(TAG),_DOCKERFILE=analytics/Dockerfile .
+	mkdir -p .cache && echo $(MARTS_REPO):$(TAG) > $(MARTS_IMAGE_FILE)
+
 deploy:        ## upload Spark code + DAGs as a new immutable release
 	./scripts/deploy.sh
 
-up: bootstrap infra image ingester deploy   ## full replay from nothing
+up: bootstrap infra image marts-image ingester deploy   ## full replay from nothing
 	@echo "Up. Airflow: $$($(TF) output -raw airflow_uri)  — data appears within ~15 min; run 'make verify'."
 
 verify:        ## end-to-end check through BigQuery

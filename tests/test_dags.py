@@ -38,6 +38,7 @@ def test_all_dags_import_cleanly(dagbag):
         "lakehouse_backfill",
         "lakehouse_dim_products",
         "lakehouse_reprocess",
+        "lakehouse_marts",
         "product_market_volatility",  # generated from governance/contracts/market-volatility.odcs.yaml
     }
 
@@ -86,6 +87,21 @@ def test_stream_spec_carries_kafka_packages():
     props = spec["runtime_config"]["properties"]
     assert "spark-sql-kafka" in props["spark.jars.packages"]
     assert "io.confluent:kafka-schema-registry-client" in props["spark.jars.excludes"]
+
+
+def test_marts_run_when_the_pipeline_publishes_what_dbt_reads(dagbag):
+    triggers = {a.name for a in dagbag.dags["lakehouse_marts"].timetable.asset_condition.objects}
+    (pipeline,) = dagbag.dags["lakehouse_incremental"].tasks
+    assert triggers == {"gold.ohlcv_1m", "gold.fills_execution"}  # the dbt sources (analytics/models/staging)
+    assert triggers <= {a.name for a in pipeline.outlets}
+
+
+def test_only_jobs_that_need_it_run_in_a_custom_image():
+    stock = batch_spec(CFG, "r", "pipeline", [], ttl_seconds=60)
+    marts = batch_spec(CFG, "r", "marts", [], ttl_seconds=60, container_image="us-central1-docker.pkg.dev/p/i/marts:1")
+    assert "container_image" not in stock["runtime_config"]
+    assert marts["runtime_config"]["container_image"] == "us-central1-docker.pkg.dev/p/i/marts:1"
+    assert marts["runtime_config"]["version"] == CFG["spark_runtime_version"]
 
 
 def test_batch_ids_are_valid_and_unique():
