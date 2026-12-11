@@ -35,7 +35,9 @@ a run every 30 minutes, an hour is the shortest window that holds more than one 
 
 Every evaluation is logged as an `slo_status` event; a log-based metric counts those with an alert, and two
 Cloud Monitoring policies (`infra/monitoring.tf`) notify. **A null SLI is not good news:** it means no run
-recorded the SLO's checks for 7 days, so the pipeline itself is down. The Airflow failure alert covers that.
+recorded the SLO's checks for 7 days: either the pipeline is down (the Airflow failure alert covers that) or
+the checks are not configured. `trading_reconciliation` is always null on a stack without the trading source
+(`CDC=false`), because reconciliation runs only when the pipeline gets `--source-jdbc-url`.
 
 ## Limits
 
