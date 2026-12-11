@@ -76,6 +76,7 @@ bootstrap:     ## create the Terraform state bucket (once per project)
 IMAGE_FILE := .cache/ingester-image
 TRADING_IMAGE_FILE := .cache/trading-image
 MARTS_IMAGE_FILE := .cache/marts-image
+# $(shell), not $(wildcard): make caches directory listings, so wildcard misses a tag file written earlier in the same run.
 # Keeps the running ingester: the image just built ($(IMAGE_FILE)), else the one deployed now (a CI runner has no
 # image file). Without either, apply would delete the Cloud Run service. Empty only on a first-ever deploy.
 CURRENT_IMAGE = $(shell cat $(IMAGE_FILE) 2>/dev/null || gcloud run services describe lake-ingester --region $(REGION) \
@@ -84,7 +85,7 @@ CURRENT_TRADING_IMAGE = $(shell cat $(TRADING_IMAGE_FILE) 2>/dev/null || gcloud 
   --region $(REGION) --project $(PROJECT) --format='value(template.containers[0].image)' 2>/dev/null)
 IMAGE_VAR = $(if $(CURRENT_IMAGE),-var ingester_image=$(CURRENT_IMAGE)) \
   $(if $(CURRENT_TRADING_IMAGE),-var trading_image=$(CURRENT_TRADING_IMAGE)) \
-  $(if $(wildcard $(MARTS_IMAGE_FILE)),-var marts_image=$$(cat $(MARTS_IMAGE_FILE)))
+  $(if $(shell cat $(MARTS_IMAGE_FILE) 2>/dev/null),-var marts_image=$(shell cat $(MARTS_IMAGE_FILE)))
 
 plan:          ## terraform plan against the live state (read-only)
 	$(TF) init -input=false -reconfigure -backend-config="bucket=$(STATE)" >/dev/null

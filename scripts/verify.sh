@@ -29,3 +29,18 @@ q "SELECT product_id, minute, open, high, low, close, volume, trade_count FROM $
 echo "== latest data quality run"
 q "SELECT check_name, severity, passed, observed, threshold FROM $T.ops.dq_results\`
    WHERE checked_at = (SELECT max(checked_at) FROM $T.ops.dq_results\`) ORDER BY check_name"
+
+echo "== self-service product, built from its contract alone (gold.volatility_1h)"
+q "SELECT product_id, hour, bars, realized_vol, range_pct FROM $T.gold.volatility_1h\` ORDER BY hour DESC LIMIT 4"
+
+echo "== dbt marts (built in the marts image when gold published)"
+q "SELECT 'market_daily' AS mart, count(*) AS row_count FROM $T.marts.market_daily\`
+   UNION ALL SELECT 'execution_quality_daily', count(*) FROM $T.marts.execution_quality_daily\`"
+
+echo "== SLOs, latest evaluation each"
+q "SELECT slo, target, window_runs, bad_runs, sli, alert FROM $T.ops.slo_status\`
+   QUALIFY row_number() OVER (PARTITION BY slo ORDER BY evaluated_at DESC) = 1 ORDER BY slo"
+
+echo "== lineage: jobs that ran, with what they read"
+q "SELECT job, any_value(inputs) AS inputs, count(*) AS events, max(event_time) AS latest FROM $T.ops.lineage_events\`
+   WHERE event_type = 'COMPLETE' GROUP BY job ORDER BY job"
