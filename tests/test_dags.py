@@ -48,6 +48,7 @@ def test_product_dags_come_from_their_contracts(dagbag):
     assert build.task_id == "build_gold_volatility_1h"
     assert [a.name for a in build.outlets] == ["gold.volatility_1h"]  # products can build on products
     assert "market-volatility" in dag.tags
+    assert dag.is_paused_upon_creation  # until the Spark runtime can run the product job
 
 
 def test_event_scheduled_products_wait_for_what_the_pipeline_publishes(dagbag):

@@ -78,6 +78,11 @@ def test_a_new_product_is_one_file_and_a_failing_blocking_rule_keeps_main(lake: 
     assert spark.table("lake.gold.test_product").count() == 0  # main never moved
     assert spark.sql("SELECT count(*) FROM lake.gold.test_product VERSION AS OF 'audit'").first()[0] == 1  # ty: ignore[not-subscriptable]
 
+    # A copied contract shares rule names; each product's SLO still counts only its own runs.
+    products.run(spark, t, products.find(known, VOLATILITY))
+    (status,) = spark.table(t.slo_status).where("slo = 'market_volatility_quality'").collect()
+    assert status["window_runs"] == 1
+
 
 def test_a_product_may_read_only_contracted_tables(tmp_path: Path):
     leaky = "SELECT product_id, minute AS hour FROM silver.private_notes"
@@ -91,6 +96,14 @@ def test_retention_keeps_only_the_contracts_window(lake: Lake):
     bar(spark, t, NOW - timedelta(hours=1), 100, 101, 99, 100)
     products.run(spark, t, products.find(contracts.load(), VOLATILITY))
     assert spark.table(f"lake.{VOLATILITY}").count() == 1
+
+
+@pytest.mark.parametrize("d", products.declared(contracts.load()), ids=lambda d: d.table.physical_name)
+def test_every_declared_product_runs(lake: Lake, d: products.Declared):
+    """A new contract's SQL is executed in CI, not only its table created: a typo or a missing column fails here."""
+    spark, t, _ = lake
+    products.run(spark, t, d)
+    assert spark.table(f"lake.{d.table.physical_name}").columns == [c.name for c in d.table.columns]
 
 
 def test_operators_follow_odcs():

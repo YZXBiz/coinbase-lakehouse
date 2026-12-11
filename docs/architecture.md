@@ -77,20 +77,24 @@ SELECT * FROM `PROJECT.PROJECT-lake-warehouse.gold.ohlcv_1m` ORDER BY minute DES
 
 ## What the benchmark found
 
-From [`benchmark.md`](benchmark.md) (local, 10 cores, 1M trades; regenerate with `make bench`):
+From [`benchmark.md`](benchmark.md) (local, 10 cores, 1M trades landed as 10 micro-batches; `make bench`):
 
-- **Silver's `MERGE` is the pipeline's cost:** about 94% of a 1M-trade run (63 s of 68 s); gold and DQ are a few
-  seconds at any size measured. Throughput rises with volume (10k → 15k trades/s) as fixed costs amortize.
-- **Incremental reads pay off:** a 1% top-up runs in a fifth of the time a rebuild of the same day takes
-  (6.4 s vs 35.5 s). That is why silver and gold read incrementally and reprocessing is a separate DAG.
+- **Silver's `MERGE` is the pipeline's cost:** about 90% of a 1M-trade run (42 s of 47 s); gold and DQ take a few
+  seconds at any size measured. Throughput rises with volume (12.7k → 21.4k trades/s) as fixed costs amortize.
+- **Incremental wins for small top-ups, rebuilds win for catch-up:**
+  - A 1% top-up runs incrementally in 5.3 s against 14.9 s to rebuild the same day: 2.8x, far less than 100x,
+    because each run's fixed cost (planning, commits, checkpoints) dominates a small batch.
+  - Loading the full 1M through the incremental `MERGE` took 42 s; rebuilding the same day with an overwrite took
+    15 s. A large backlog is cheaper to reprocess than to replay, which is why backfill and reprocessing are their
+    own DAGs rather than a long incremental run.
 - **Compaction is not free, and it does not help the incremental path:**
   - Silver's incremental reader replays each append snapshot's own files, so compaction (a replace snapshot)
     never changes what it reads.
-  - For full scans, compacting 300 small files into one *slowed* the day rebuild from 12.7 s to 35.2 s. One file
-    under Iceberg's 128 MB split size is one read task, so 9 of 10 cores idled; the small files gave the reader
-    parallelism.
-  - On GCS each small file also costs a request, which a local disk cannot show. File size is a trade between
-    request overhead and read parallelism, so the target size should follow a day's volume, not a constant.
-- **Cost follows time at this volume:** $0.72 per million events through the cloud stream, because serverless
-  executors bill while idle (12-DCU minimum); the per-event cost falls as volume grows.
-
+  - For full scans, compacting 300 small files into one *slowed* the day rebuild from 11.2 s to 28.9 s. The
+    compacted table is one file under Iceberg's split size, which Spark reads as one task (measured: 1 input
+    partition), so 9 of 10 cores idled.
+  - On GCS each small file also costs a request, which a local disk cannot show. File size trades request
+    overhead against read parallelism, so the target size should follow a day's volume, not a constant.
+- **Cloud cost at this volume is mostly the idle minimum:** $0.72 per million events through an 8.7-minute,
+  ~90 events/s stream, priced from the Cloud Billing catalog. That is an upper bound; per-event cost falls as
+  volume fills the 12-DCU minimum.

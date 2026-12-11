@@ -64,7 +64,7 @@ class Declared:
         blocking = tuple(r.name for r in self.table.pipeline.rules if r.severity == "error")
         name = f"{self.contract.data_product.replace('-', '_')}_quality"  # [a-z_]: the alert metric's label pattern
         purpose = f"Runs where every blocking rule of {self.table.physical_name} passed."
-        return slo.Slo(name, self.contract.data_product, 1 - float(sla.value), blocking, purpose)
+        return slo.Slo(name, self.contract.data_product, 1 - float(sla.value), blocking, purpose, f"{self.job}:")
 
 
 def declared(all_contracts: Mapping[str, Contract]) -> list[Declared]:

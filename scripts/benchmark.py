@@ -30,6 +30,9 @@ from lakehouse.tables import NAMESPACES, Tables, ensure_tables
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "benchmark.md"
 PRODUCTS = ("BTC-USD", "ETH-USD")
+# Bronze lands as stream micro-batches. One append is one file here, and one file is one read task: landing
+# everything in one commit would time a single core.
+BATCHES = 10
 
 # Measured in GCP on 2026-12-10 from Dataproc's own usage accounting (runtimeInfo.approximateUsage of the batches
 # named), at list price: $0.06 per standard DCU-hour, $0.000054795 per GiB-hour of shuffle storage.
@@ -37,17 +40,19 @@ CLOUD_COST = """
 ## Cost per million events (measured in GCP)
 
 From the batches of the 2026-12-10 cloud run, using Dataproc's own usage accounting
-(`runtimeInfo.approximateUsage`) at list price ($0.06 per standard DCU-hour, $0.000054795 per GiB-hour of
-shuffle storage):
+(`runtimeInfo.approximateUsage`) at list price from the Cloud Billing catalog for us-central1 (SKUs "Data
+Compute Unit (milli) Hours - Dataproc Serverless Batch", $0.00006 per milli-DCU-hour = $0.06 per DCU-hour, and
+"Dataproc Serverless Shuffle Storage GB-Months", $0.04 per GiB-month):
 
 | Workload | Batch | Usage | Cost | Events | Per million events |
 |---|---|---|---:|---:|---:|
 | Kafka → bronze stream (market trades + CDC) | `stream-bronze-20261210-214254-45f87a`, 8.7 min | 0.52 DCU-h, 46.9 GiB-h shuffle | $0.034 | 47,337 | $0.72 |
 | Incremental pipeline run (both products) | `pipeline-20261210-214521-3bb07b` | 0.27 DCU-h, 24.1 GiB-h shuffle | $0.017 | one run | ≈ $0.80 per day at 48 runs |
 
-At this volume cost follows time, not events: a serverless batch bills its executors whatever flows through
-them (with a 12-DCU minimum), so the cost per event falls as volume grows until the executors are busy. The local
-`scale` rows above (throughput rising from 100k to 1M trades) show the same effect: fixed costs amortize.
+Read the $0.72 as an upper bound, not a unit cost: the stream ran 8.7 minutes at about 90 events/s, so it is
+mostly the 12-DCU minimum billed while executors wait. A serverless batch bills its executors whatever flows
+through them, so the cost per event falls as volume grows until they are busy. The local `scale` rows (throughput
+rising from 100k to 1M trades) show the same amortization.
 """
 
 
@@ -78,7 +83,7 @@ def reset(spark: SparkSession, t: Tables) -> None:
     ensure_tables(spark, t)
 
 
-def land(spark: SparkSession, t: Tables, first_id: int, n: int, *, end: datetime, commits: int = 1) -> None:
+def land(spark: SparkSession, t: Tables, first_id: int, n: int, *, end: datetime, commits: int = BATCHES) -> None:
     """n trades as Coinbase messages in bronze, spread over the 2 hours before `end`, in `commits` appends."""
     span = timedelta(hours=2).total_seconds()
     per = -(-n // commits)

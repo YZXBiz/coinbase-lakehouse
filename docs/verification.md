@@ -46,8 +46,8 @@ Tests that were checked against a mutation they must catch:
 - **Flink is not deployed to GCP.** It would need a Flink cluster on GKE or Dataproc. Its output is a Kafka topic,
   outside the contract model, so it has no ODCS contract or lineage events. A fill whose order or bar arrives more
   than 2 hours late (the state TTL) stays unjoined in the stream; the batch still covers it.
-- **Self-service products are not deployed:** the product job needs PyYAML, jsonschema and sqlglot in the Spark
-  runtime: a custom container image, like the dbt marts.
+- **Self-service products deploy paused:** their DAGs ship, but the product job needs PyYAML, jsonschema and
+  sqlglot in the Spark runtime: a custom container image, like the dbt marts.
 - **dbt marts are not deployed:** the serverless Spark runtime has no dbt, so the marts job needs a custom
   Dataproc container image (and the `analytics/` files shipped with the release) before a DAG can run it.
 - **The cloud CDC run submitted batches directly**, with the DAGs' own spec builder, not through Composer. The DAG

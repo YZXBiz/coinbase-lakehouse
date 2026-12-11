@@ -50,6 +50,7 @@ class Slo:
     target: float  # fraction of runs that must be good
     checks: tuple[str, ...]  # DQ checks that must all pass in a run for it to count as good
     description: str
+    runs: str = ""  # only runs whose run_id starts with this; products share rule names when copied
 
 
 SLOS = (
@@ -113,6 +114,7 @@ def runs_of(spark: SparkSession, t: Tables, slo: Slo, now: datetime) -> list[Run
     rows = (
         spark.table(t.dq_results)
         .where(F.col("check_name").isin(*slo.checks) & (F.col("checked_at") > F.lit(now - WINDOW)))
+        .where(F.col("run_id").startswith(slo.runs))
         .groupBy("run_id")
         .agg(F.max("checked_at").alias("finished_at"), F.min(F.col("passed").cast("int")).alias("good"))
         .collect()

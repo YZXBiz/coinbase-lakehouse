@@ -40,6 +40,8 @@ def product_dag(contract: contracts.Contract) -> DAG | None:
         start_date=datetime(2026, 1, 1, tzinfo=UTC),
         catchup=False,
         max_active_runs=1,
+        # shortcut: paused until the Spark runtime image carries PyYAML, jsonschema and sqlglot; unpause then
+        is_paused_upon_creation=True,
         tags=["lakehouse", "product", contract.data_product],
         doc_md=f"{contract.data_product} v{contract.version}, owned by {', '.join(contract.owners)}. Generated from "
         f"its contract `{contract.id}`.",
