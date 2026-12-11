@@ -151,6 +151,16 @@ class Pipeline:
     partition_by: tuple[str, ...]  # Iceberg partition transforms, e.g. days(hour)
     rules: tuple[Rule, ...]
 
+    @property
+    def inputs(self) -> tuple[str, ...]:
+        """The lake tables the SQL reads (namespace.table), parsed from it; CTE names are not tables."""
+        import sqlglot  # only the platform's jobs and DAGs need it, not every contract reader
+        from sqlglot import exp
+
+        tree = sqlglot.parse_one(self.transform, read="spark")
+        ctes = {cte.alias_or_name for cte in tree.find_all(exp.CTE)}
+        return tuple(sorted({f"{t.db}.{t.name}" for t in tree.find_all(exp.Table) if t.name not in ctes}))
+
 
 @dataclass(frozen=True, slots=True)
 class TableSpec:
@@ -175,6 +185,7 @@ class Sla:
     unit: str
     element: str
     schedule: str = ""  # cron, for a frequency SLA
+    scheduler: str = ""  # cron, or event (run when an input is published)
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,7 +304,14 @@ def parse(document: Mapping[str, Any]) -> Contract:
         owners=tuple(m["username"] for m in document["team"]["members"] if m.get("role") == "owner"),
         tables=tables,
         slas=tuple(
-            Sla(s["property"], s["value"], s.get("unit", ""), s.get("element", ""), s.get("schedule", ""))
+            Sla(
+                s["property"],
+                s["value"],
+                s.get("unit", ""),
+                s.get("element", ""),
+                s.get("schedule", ""),
+                s.get("scheduler", ""),
+            )
             for s in document.get("slaProperties", [])
         ),
     )

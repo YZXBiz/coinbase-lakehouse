@@ -55,7 +55,7 @@ coinbase.trades.raw + trading.public.{orders,fills} ──► Flink SQL ──�
 | Classification | Every column public / internal / confidential / restricted; cleartext personal data may only live in bronze | `governance/contracts.py` |
 | PII leak guard | Published trading tables scanned for email addresses before every publish (blocking) | `lakehouse/trading_dq.py` |
 | Lineage | Every stage emits OpenLineage run events to `ops.lineage_events` and Dataplex (Data Lineage API) | `lakehouse/lineage.py` |
-| Orchestration | Airflow 3 on Composer 3: stream supervisor, incremental, maintenance, backfill, dimension, reprocess DAGs | `dags/` |
+| Orchestration | Airflow 3 on Composer 3: stream supervisor, incremental, maintenance, backfill, dimension, reprocess DAGs; data products run on events (Airflow Assets) when their inputs are published | `dags/` |
 | SLOs | Per-product SLOs from the DQ history: error budgets, multi-window burn-rate alerts (page / ticket) | `lakehouse/slo.py`, [docs/slos.md](docs/slos.md) |
 | Observability | Structured logs → log-based metrics → alert policies + dashboard | `infra/monitoring.tf` |
 | Infrastructure | Terraform, isolated VPC, per-workload service accounts, remote state | `infra/` |

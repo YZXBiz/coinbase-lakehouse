@@ -19,10 +19,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-import sqlglot
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
-from sqlglot import exp
 
 from governance import contracts
 from governance.contracts import Contract, Metric, Rule, TableSpec
@@ -54,10 +52,8 @@ class Declared:
 
     @property
     def inputs(self) -> tuple[str, ...]:
-        """The lake tables the SQL reads (namespace.table), found by parsing it, CTE names excluded."""
-        tree = sqlglot.parse_one(self.transform, read="spark")
-        ctes = {cte.alias_or_name for cte in tree.find_all(exp.CTE)}
-        return tuple(sorted({f"{t.db}.{t.name}" for t in tree.find_all(exp.Table) if t.name not in ctes}))
+        assert self.table.pipeline is not None
+        return self.table.pipeline.inputs
 
     @property
     def objective(self) -> slo.Slo | None:

@@ -27,6 +27,7 @@ to GCP and run on live Coinbase data, last on 2026-12-10. CI runs the first two 
 | dbt marts, all-or-nothing publish | ✓ | | |
 | SLOs: burn rates, page / ticket, recorded status | ✓ | | |
 | Self-service products: table, rules, publish gate, lineage, SLO, DAG from one contract | ✓ | | |
+| Event-driven scheduling: products triggered by published inputs (Assets) | ✓ (DAG structure) | | |
 | Alerts | | | defined, never seen firing |
 | Teardown leaves nothing billable | | | ✓ (`make down` lists leftovers) |
 

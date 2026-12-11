@@ -44,9 +44,18 @@ def test_all_dags_import_cleanly(dagbag):
 
 def test_product_dags_come_from_their_contracts(dagbag):
     dag = dagbag.dags["product_market_volatility"]
-    assert dag.schedule == "15 * * * *"  # the contract's frequency SLA
-    assert [t.task_id for t in dag.tasks] == ["build_gold_volatility_1h"]
+    (build,) = dag.tasks
+    assert build.task_id == "build_gold_volatility_1h"
+    assert [a.name for a in build.outlets] == ["gold.volatility_1h"]  # products can build on products
     assert "market-volatility" in dag.tags
+
+
+def test_event_scheduled_products_wait_for_what_the_pipeline_publishes(dagbag):
+    # scheduler: event in the contract -> the DAG runs when an input its SQL reads is published
+    triggers = {a.name for a in dagbag.dags["product_market_volatility"].timetable.asset_condition.objects}
+    (pipeline,) = dagbag.dags["lakehouse_incremental"].tasks
+    assert triggers == {"gold.ohlcv_1m"}
+    assert triggers <= {a.name for a in pipeline.outlets}
 
 
 def test_incremental_dag_never_overlaps(dagbag):

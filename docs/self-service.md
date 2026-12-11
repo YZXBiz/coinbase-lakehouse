@@ -15,7 +15,7 @@ is the working example (hourly realized volatility from the published 1-minute b
 | `quality`: ODCS `library` metrics (`nullValues`, `duplicateValues`, `rowCount`, `invalidValues`) and `sql` rules | measures them on the audit branch, records them in `ops.dq_results`, publishes only if no `error` rule failed; failures alert through the existing DQ alert | `check`, `measure` |
 | `slaProperties.errorRate` | an SLO (target = 1 − errorRate) over the blocking rules, in `ops.slo_status`, alerting through the SLO policies | `Declared.objective` |
 | `slaProperties.retention` (+ `element`) | keeps only that many days of rows | `build` |
-| `slaProperties.frequency` (`schedule`) | an Airflow DAG, one task per declarative table | `dags/lakehouse_products.py` |
+| `slaProperties.frequency` | an Airflow DAG, one task per declarative table: `scheduler: cron` runs on `schedule`; `scheduler: event` runs whenever a table its SQL reads is published (Airflow Assets, emitted by the pipeline on a successful publish), and each task publishes its own table as an Asset | `dags/lakehouse_products.py`, `dags/common/assets.py` |
 | `team`, `description`, classification | the data catalog entry and the classification rules every contract gets | `governance/` |
 
 ## Adding a product

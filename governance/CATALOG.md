@@ -28,7 +28,7 @@ Generated from `governance/contracts/` by `make catalog`; do not edit by hand.
 |---|---|---|---|
 | market-data | latency | 40 m | `ohlcv_1m.minute` |
 | market-data | retention | 30 d | `trades_raw` |
-| market-volatility | frequency | 1 h | `` |
+| market-volatility | frequency | 30 m | `` |
 | market-volatility | errorRate | 0.02  | `` |
 | market-volatility | retention | 90 d | `volatility_1h.hour` |
 | trading | latency | 40 m | `fills_execution.filled_at` |

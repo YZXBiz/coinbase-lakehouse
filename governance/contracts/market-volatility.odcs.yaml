@@ -5,7 +5,7 @@
 #     severity error fails;
 #   - derives lineage from the tables the SQL reads, and refuses SQL that reads a table without a contract;
 #   - keeps `retention` days of rows, evaluates the `errorRate` SLO, and runs on the `frequency` schedule
-#     (dags/lakehouse_products.py generates the DAG).
+#     (dags/lakehouse_products.py generates the DAG; `scheduler: event` runs it when its inputs are published).
 # No code changes: adding a product is adding a file like this one.
 apiVersion: v3.2.0
 kind: DataContract
@@ -130,11 +130,10 @@ schema:
     classification: public
 slaProperties:
 - property: frequency
-  value: 1
-  unit: h
-  scheduler: cron
-  schedule: 15 * * * *
-  description: Rebuilt every hour, after the half-hourly pipeline has published the bars.
+  value: 30
+  unit: m
+  scheduler: event
+  description: Rebuilt whenever its input (gold.ohlcv_1m) is published, about every 30 minutes.
 - property: errorRate
   value: 0.02
   description: At most 2% of runs may fail a blocking rule (the SLO's error budget).

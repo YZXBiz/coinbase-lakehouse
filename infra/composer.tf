@@ -14,6 +14,11 @@ resource "google_composer_environment" "main" {
         AIRFLOW_VAR_LAKEHOUSE_CONFIG_URI = "gs://${google_storage_bucket.ops.name}/${local.runtime_config_object}"
       }
 
+      # Product DAGs read their inputs from the contracts' SQL (governance/contracts.py).
+      pypi_packages = {
+        sqlglot = ">=30"
+      }
+
       airflow_config_overrides = {
         "core-dags_are_paused_at_creation" = "False"
         "core-max_active_runs_per_dag"     = "1"
