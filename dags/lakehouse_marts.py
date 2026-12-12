@@ -6,9 +6,9 @@ marts publish as a set or not at all (lakehouse/marts.py), so a failed dbt test 
 
 from datetime import UTC, datetime, timedelta
 
-from airflow.exceptions import AirflowSkipException
 from airflow.sdk import dag, task
 from airflow.sdk.definitions.asset import AssetAll
+from airflow.sdk.exceptions import AirflowSkipException
 from common.assets import asset
 
 

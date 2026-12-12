@@ -63,5 +63,6 @@ jobs:
       - run: make bootstrap PROJECT=$PROJECT
       - run: make infra PROJECT=$PROJECT
       - run: make image PROJECT=$PROJECT
+      - run: make marts-image PROJECT=$PROJECT
       - run: make ingester PROJECT=$PROJECT
       - run: make deploy PROJECT=$PROJECT
