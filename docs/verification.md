@@ -2,7 +2,7 @@
 
 Three levels of evidence. **Unit/Spark tests** (`make ci`): local Spark 4.1 + Iceberg 1.12 on disk, no network.
 **End to end** (`make test-e2e`): real Postgres, Kafka, Debezium and Flink in Docker. **Cloud**: the stack applied
-to GCP and run on live Coinbase data, last on 2026-12-11 (a 12-hour run). CI runs the first two on every push.
+to GCP and run on live Coinbase data, last on 2026-12-12. CI runs the first two on every push.
 
 | Capability | Tests | End to end | Cloud |
 |---|---|---|---|
@@ -24,7 +24,7 @@ to GCP and run on live Coinbase data, last on 2026-12-11 (a 12-hour run). CI run
 | Contracts: ODCS validity, drift, breaking-change gate | ✓ | | n/a (CI) |
 | Lineage to `ops.lineage_events` and Dataplex | ✓ | | ✓ (`fills_execution` → 3 inputs) |
 | Flink real-time slippage, savepoint restart | | ✓ | |
-| dbt marts, all-or-nothing publish | ✓ | | triggered by gold on every run, but skipped: the image tag never reached the config (fixed, not rerun) |
+| dbt marts, all-or-nothing publish | ✓ | | ✓ (own Serverless Spark image, triggered by gold; `market_daily` 2 rows; `execution_quality_daily` needs CDC) |
 | SLOs: burn rates, page / ticket, recorded status | ✓ | | |
 | Self-service products: table, rules, publish gate, lineage, SLO, DAG from one contract | ✓ | | ✓ (24/24 builds on the stock runtime) |
 | Event-driven scheduling: products triggered by published inputs (Assets) | ✓ (DAG structure) | | ✓ (each of 24 pipeline runs triggered the product and marts DAGs) |
@@ -57,6 +57,8 @@ Tests that were checked against a mutation they must catch:
 - **Runtime versions differ:** local Spark 4.1 + Iceberg 1.12; the serverless 4.0 runtime is Google's Spark 4.2
   build (Iceberg publishes no 4.2 runtime jar yet). A probe found the `availableNow` expiry bug only in OSS 4.1;
   `once` is correct on both, so every job uses it.
+- **First batches on a fresh network can fail** with Dataproc's `ALREADY_EXISTS` firewall-policy race when several
+  start at once; Airflow's retries and the stream supervisor recover them within ~10 minutes.
 - **No notification channel** is configured by default: pass `-var alert_email=...`.
 - **A replayed silver micro-batch can append its quarantined rows twice.** It is an inspection table only.
 - **The Spark stream's checkpoint must not lag the 3-day snapshot retention**, or incremental readers lose their
